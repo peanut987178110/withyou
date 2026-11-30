@@ -8,7 +8,7 @@ import threading
 import time
 from typing import Any, AsyncIterator
 
-from . import content, locales, mock_ai, services
+from . import billing, content, locales, mock_ai, services
 from .core import (
     API_PREFIX, ApiError, connect, ensure_memory_settings, ensure_usage,
     new_id, now_iso,
@@ -214,14 +214,29 @@ def send_message(conn: sqlite3.Connection, user: dict[str, Any], conversation_id
         }
 
     usage = ensure_usage(conn, user)
-    limit = daily_reply_limit(user)
-    if usage["replies"] >= limit:
+    lim = billing.text_limit(user, conn)
+    if lim["mode"] == "hard" and usage["replies"] >= lim["limit"]:
+        # Free tier only. Paid tiers have a soft cap and are never refused here.
+        billing.track(conn, user["id"], "text_quota_exhausted",
+                      {"limit": lim["limit"], "tier": billing.tier_of(user)})
         raise ApiError(
             429, "RATE_LIMITED",
             "You've reached today's reply limit. You can still read history and manage your data.",
-            {"limit": limit, "used": usage["replies"], "resets": "next local day"},
+            {"limit": lim["limit"], "used": usage["replies"], "resets": "next local day",
+             "upgrade": True},
             retryable=False,
         )
+
+    # Past the soft cap the reply is still produced — by a lighter model with a
+    # shorter context. The first such reply of the day says so, once.
+    profile = billing.reply_profile(conn, user, int(usage["replies"]))
+    notice = None
+    if profile["model"] == "light" and not usage.get("soft_notice_at"):
+        conn.execute("UPDATE usage_daily SET soft_notice_at=? WHERE user_id=? AND bucket=?",
+                     (now_iso(), user["id"], usage["bucket"]))
+        notice = {"kind": profile["reason"], "limit": lim["limit"]}
+        billing.track(conn, user["id"], "soft_cap_triggered",
+                      {"reason": profile["reason"], "replies": int(usage["replies"])})
 
     settings = ensure_memory_settings(conn, user["id"])
     memories = services.confirmed_memories(
@@ -229,13 +244,19 @@ def send_message(conn: sqlite3.Connection, user: dict[str, Any], conversation_id
         retrieval_only=bool(settings["retrieval_enabled"]),
     )
     history = conversation_history(conn, conversation_id)
+    if profile["model"] == "light":
+        # The light profile keeps the last few turns and the top memories; that
+        # is what holds the input near `light_context_tokens`.
+        history = history[-int(profile["history_turns"]):] if profile["history_turns"] else history
+        memories = memories[:int(profile["memory_limit"])] if profile["memory_limit"] else memories
     info = services.level_info(read_user(conn, user["id"])["xp"])
 
     assistant_mid = new_id("msg")
     conn.execute(
         "INSERT INTO messages(id,conversation_id,user_id,role,content,status,parent_message_id,"
-        "branch_group,created_at) VALUES (?,?,?,'assistant','','accepted',?,?,?)",
-        (assistant_mid, conversation_id, user["id"], user_mid, assistant_mid, now_iso()),
+        "branch_group,created_at,model_tier) VALUES (?,?,?,'assistant','','accepted',?,?,?,?)",
+        (assistant_mid, conversation_id, user["id"], user_mid, assistant_mid, now_iso(),
+         profile["model"]),
     )
     append_event(conn, assistant_mid, "message.started", {"role": "assistant"})
 
@@ -246,10 +267,12 @@ def send_message(conn: sqlite3.Connection, user: dict[str, Any], conversation_id
         args=(assistant_mid, user, companion, text, history, memories,
               bool(settings["extraction_enabled"]), bool(settings["retrieval_enabled"]),
               info["level"]),
+        kwargs={"light": profile["model"] == "light"},
     ).start()
     return {
         "message_id": assistant_mid, "user_message_id": user_mid,
         "status": "accepted", "stream_url": f"{API_PREFIX}/messages/{assistant_mid}/events",
+        "model": profile["model"], "notice": notice,
     }
 
 
@@ -296,7 +319,7 @@ def regenerate(conn: sqlite3.Connection, user: dict[str, Any], message_id: str) 
 def run_generation(message_id: str, user: dict[str, Any], companion: sqlite3.Row,
                    text: str, history: list[dict[str, Any]], memories: list[dict[str, Any]],
                    extraction_enabled: bool, retrieval_enabled: bool, level: int,
-                   *, charge: bool = True) -> None:
+                   *, charge: bool = True, light: bool = False) -> None:
     """Background worker. Own connections; never blocks the event loop.
 
     `charge=False` is used by regenerate: the round was already billed and
@@ -357,10 +380,12 @@ def run_generation(message_id: str, user: dict[str, Any], companion: sqlite3.Row
             })
             usage = ensure_usage(conn, user)
             if charge:
+                # One AI reply = one unit of text quota, counted only once the
+                # reply completed: a failed or cancelled reply costs nothing.
                 conn.execute(
-                    "UPDATE usage_daily SET replies=replies+1, turns=turns+1"
-                    " WHERE user_id=? AND bucket=?",
-                    (user["id"], usage["bucket"]),
+                    "UPDATE usage_daily SET replies=replies+1, turns=turns+1,"
+                    " light_replies=light_replies+? WHERE user_id=? AND bucket=?",
+                    (1 if light else 0, user["id"], usage["bucket"]),
                 )
                 fresh = read_user(conn, user["id"])
                 services.maybe_award_chat_turn(conn, fresh)

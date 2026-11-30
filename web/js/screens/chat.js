@@ -260,8 +260,8 @@ route('chat', async () => {
         <b>${name}</b>
         <small>${t('chat.subtitle')}</small>
       </div>
-      <div class="quota ${left <= 5 ? 'warn' : ''}">
-        ${t('chat.quotaLine', { left, limit })}<br>${t('chat.quotaLeft')}
+      <div class="quota ${left <= 5 && !(state.wallet && state.wallet.daily_mode === 'soft') ? 'warn' : ''}">
+        ${raw(quotaText())}
       </div>
       <button class="icon-btn" type="button" id="chat-more" aria-label="${t('chat.options')}">${icon('more')}</button>
     </div>
@@ -504,6 +504,12 @@ function mountChat(root) {
       });
       if (res.user_message_id) userNode.dataset.mid = res.user_message_id;
       turn.messageId = res.message_id;
+      if (res.notice && res.notice.kind) {
+        // Past the daily soft cap the reply still comes — from a lighter
+        // model. The server marks only the first such reply of the day, so
+        // this appears once and never blocks anything.
+        toast(t('chat.softCapNotice'));
+      }
       // Stopped while the request was in flight: the server may already have
       // started generating, so cancel it there too rather than letting it run.
       if (turn.stopped) {
@@ -934,8 +940,19 @@ function mountChat(root) {
 function refreshQuota(root) {
   const q = root.querySelector('.chat-head .quota');
   if (!q || !state.wallet) return;
-  const limit = state.wallet.daily_limit;
-  const left = Math.max(0, limit - state.wallet.replies_today);
-  q.innerHTML = `${t('chat.quotaLine', { left, limit })}<br>${t('chat.quotaLeft')}`;
-  q.classList.toggle('warn', left <= 5);
+  q.innerHTML = quotaText();
+  const soft = state.wallet.daily_mode === 'soft';
+  const left = Math.max(0, state.wallet.daily_limit - state.wallet.replies_today);
+  // A soft cap is not a countdown to a wall, so it is never painted as a warning.
+  q.classList.toggle('warn', !soft && left <= 5);
+}
+
+/** Free: "12 of 50 left today". Paid, past the soft cap: "lighter replies
+ *  today" — saying "0 left" there would be untrue, nothing stops. */
+function quotaText() {
+  const w = state.wallet || {};
+  const limit = w.daily_limit || 0;
+  const left = Math.max(0, limit - (w.replies_today || 0));
+  if (w.daily_mode === 'soft' && left === 0) return t('chat.quotaSoft');
+  return `${t('chat.quotaLine', { left, limit })}<br>${t('chat.quotaLeft')}`;
 }

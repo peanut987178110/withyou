@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 
-from .. import content, locales, services
+from .. import billing, content, locales, services
 from ..core import (
     ApiError, connect, create_session, daily_reply_limit, day_bucket,
     ensure_memory_settings, hash_password, is_plus, new_id, now_iso, public_user,
@@ -141,6 +141,10 @@ async def me(request: Request):
                   "level": services.level_info(fresh["xp"]),
                   "plus": is_plus(fresh),
                   "daily_limit": daily_reply_limit(fresh),
+                  # "hard" on free (the 51st reply is refused), "soft" on paid
+                  # tiers (past it, replies get lighter but keep coming).
+                  "daily_mode": billing.text_limit(fresh, conn)["mode"],
+                  "tier": billing.tier_of(fresh),
                   "replies_today": usage["replies"] if usage else 0,
                   "turns_today": usage["turns"] if usage else 0}
         data = {

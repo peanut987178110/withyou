@@ -141,15 +141,28 @@ ROOMS = [
 ]
 
 PRODUCTS = [
+    # Prices and allowances mirror billing.DEFAULTS["tiers"]; `tier` is what the
+    # entitlement resolves to. A store listing must not quote a number that the
+    # billing code does not also enforce.
     {
         "id": "withyou_plus_monthly", "title": "WithYou Plus · Monthly", "period": "month",
         "price": "9.99", "currency": "USD", "trial_days": 7,
-        "entitlement_days": 30,
+        "entitlement_days": 30, "tier": "plus",
     },
     {
         "id": "withyou_plus_yearly", "title": "WithYou Plus · Yearly", "period": "year",
         "price": "59.99", "currency": "USD", "trial_days": 0,
-        "entitlement_days": 365,
+        "entitlement_days": 365, "tier": "plus",
+    },
+    {
+        "id": "withyou_pro_monthly", "title": "WithYou Plus Pro · Monthly", "period": "month",
+        "price": "19.99", "currency": "USD", "trial_days": 0,
+        "entitlement_days": 30, "tier": "pro",
+    },
+    {
+        "id": "withyou_pro_yearly", "title": "WithYou Plus Pro · Yearly", "period": "year",
+        "price": "119.99", "currency": "USD", "trial_days": 0,
+        "entitlement_days": 365, "tier": "pro",
     },
 ]
 

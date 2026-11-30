@@ -83,19 +83,29 @@ route('voice', async () => {
       <div class="voice-quota">
         <div class="row between">
           <span class="eyebrow">${t('voice.quotaTitle')}</span>
-          <span class="badge ${q.plan === 'plus' ? 'accent' : ''}">${q.plan === 'plus' ? t('voice.planPlus') : t('voice.planFree')}</span>
+          <span class="badge ${q.tier !== 'free' ? 'accent' : ''}" id="voice-tier">${t(`voice.tier.${q.tier || 'free'}`)}</span>
         </div>
         <div class="voice-left"><b id="voice-left">${minutesLabel(q.seconds_left)}</b>${t('voice.left')}</div>
-        <div class="quota-bars">
-          ${q.plan === 'plus' ? quotaBar('plan', t('voice.quotaPlan'), q.plan_seconds_left, q.plan_seconds_total) : ''}
-          ${q.plan === 'plus' ? '' : quotaBar('free', t('voice.quotaFree'), q.free_seconds_left, q.free_seconds_total)}
-          ${q.pack_seconds_left ? quotaBar('pack', t('voice.quotaPack'), q.pack_seconds_left, q.pack_seconds_left) : ''}
+        <!-- All five pools, always, in the order they are spent. Their sum is
+             the number above — the page can be reconciled line by line. -->
+        <div class="quota-bars" id="quota-sources">
+          ${(q.sources || []).map((s) => quotaBar(s.source, t(`callSource.${s.source}`), s.left, s.total))}
         </div>
+        ${q.carry_seconds_left ? html`<p class="tiny mt-8" id="carry-expiry">${t('voice.carryExpires', { left: minutesLabel(q.carry_seconds_left) })}</p>` : ''}
+        ${q.tier !== 'free' && q.carry_next_estimate_seconds ? html`<p class="tiny mt-8" id="carry-next">${t('voice.carryNext', { left: minutesLabel(q.carry_next_estimate_seconds), pct: Math.round((q.carry_ratio || 0) * 100) })}</p>` : ''}
         <div class="row mt-12" style="gap:8px;flex-wrap:wrap">
           <button class="btn sm accent" type="button" id="voice-start">${icon('phone')} ${t('voice.startCall', { name })}</button>
-          <button class="btn sm ghost" type="button" id="voice-buy">${t('voice.buyPack', { price: (q.pack_price_cents / 100).toFixed(0) })}</button>
+          <button class="btn sm ghost" type="button" id="voice-buy" data-open="${q.pack_purchasable ? '1' : '0'}"
+            data-minutes="${q.pack_minutes}" data-price="${money(q.pack_price_cents)}"
+            aria-disabled="${q.pack_purchasable ? 'false' : 'true'}">${t('voice.buyPack', { minutes: q.pack_minutes, price: money(q.pack_price_cents) })}</button>
         </div>
-        <p class="tiny mt-8">${t('voice.buyPackSub')}</p>
+        <p class="tiny mt-8">${q.pack_purchasable ? t('voice.buyPackSub') : t('voice.packLocked', { cap: minutesLabel(q.call_cap_seconds) })}</p>
+        ${(q.packs || []).filter((p) => p.refundable).map((p) => html`
+          <div class="row between mt-8 pack-row">
+            <span class="tiny">${t('voice.packRow', { minutes: p.minutes, price: money(p.price_cents) })}</span>
+            <button class="btn sm link" type="button" data-refund="${p.id}">${t('voice.packRefund')}</button>
+          </div>`)}
+        <p class="tiny mt-8" id="voice-notes-free">${t('voice.notesFree')}</p>
       </div>
 
       <div class="inline-note mt-16">
@@ -202,11 +212,16 @@ route('voice', async () => {
 
 function quotaBar(kind, label, left, total) {
   const pct = total > 0 ? Math.round((left / total) * 100) : 0;
-  return html`<div class="quota-row">
+  return html`<div class="quota-row ${total > 0 ? '' : 'empty'}" data-source="${kind}">
     <span class="quota-label">${label}</span>
     <span class="quota-bar"><i class="${kind}" style="width:${pct}%"></i></span>
-    <span class="quota-value">${Math.floor(left / 60)}′</span>
+    <span class="quota-value">${total > 0 ? `${Math.floor(left / 60)}′` : '—'}</span>
   </div>`;
+}
+
+/** Prices are stored in cents and shown in dollars, the store currency. */
+function money(cents) {
+  return `$${(Math.max(0, Number(cents) || 0) / 100).toFixed(2)}`;
 }
 
 function mountVoiceSettings(root) {
@@ -288,11 +303,26 @@ function mountVoiceSettings(root) {
   root.querySelector('#voice-start').addEventListener('click', () => startNewCall());
   root.querySelector('#voice-buy').addEventListener('click', async (ev) => {
     const btn = ev.currentTarget;
+    if (btn.getAttribute('data-open') !== '1') {
+      // Packs open once less than a full call is left. Saying why beats a
+      // disabled button that looks broken.
+      toast(t('voice.packNotYet'));
+      return;
+    }
+    // Remaining minutes and the price, stated before any money moves.
+    const left = (document.querySelector('#voice-left') || {}).textContent || '';
+    const ok = await confirmSheet({
+      title: t('voice.packConfirmTitle'),
+      body: `<p class="sub">${escapeText(t('voice.packConfirmBody', {
+        left, minutes: btn.getAttribute('data-minutes'), price: btn.getAttribute('data-price') }))}</p>`,
+      confirmLabel: t('voice.packConfirm'),
+    });
+    if (!ok) return;
     btn.disabled = true;
     try {
       const res = await api.post('/voice/packs', {});
-      const left = document.querySelector('#voice-left');
-      if (left && res.quota) left.textContent = minutesLabel(res.quota.seconds_left);
+      const leftEl = document.querySelector('#voice-left');
+      if (leftEl && res.quota) leftEl.textContent = minutesLabel(res.quota.seconds_left);
       toast(t('voice.packBought', { minutes: res.minutes }), 'good');
       if (stillHere()) go('voice', { force: true });
     } catch (err) {
@@ -300,6 +330,24 @@ function mountVoiceSettings(root) {
     } finally {
       btn.disabled = false;
     }
+  });
+
+  root.querySelectorAll('[data-refund]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const ok = await confirmSheet({
+        title: t('voice.refundTitle'),
+        body: `<p class="sub">${escapeText(t('voice.refundBody'))}</p>`,
+        confirmLabel: t('voice.packRefund'),
+      });
+      if (!ok) return;
+      try {
+        await api.post(`/voice/packs/${b.getAttribute('data-refund')}/refund`, {});
+        toast(t('voice.refunded'), 'good');
+        if (stillHere()) go('voice', { force: true });
+      } catch (err) {
+        toast(err.display || err.message || t('voice.packFail'), 'error');
+      }
+    });
   });
 
   root.querySelectorAll('[data-call]').forEach((b) => {
@@ -405,12 +453,14 @@ route('call', async () => {
       : (view.phase || 'listening');
 
   return html`
-  <div class="screen call-screen" id="call-screen"
+  <div class="screen call-screen" id="call-screen" data-status="${view.status || 'idle'}"
     data-phase="${phase}" data-mic="${view.mic || 'unknown'}"
     data-engine="${speakingMode()}">
     <div class="call-top">
       <span id="call-top-label">${ended ? t('call.endedTop') : view.status === 'ringing' ? t('call.ringingTop') : t('call.live')}</span>
-      <span class="call-elapsed" id="call-elapsed">${view.status === 'ended' ? mmss(view.duration || 0) : '0:00'}</span>
+      <span class="call-elapsed" id="call-elapsed" title="${t('call.effectiveHint')}"
+        aria-label="${t('call.effectiveHint')}">${view.status === 'ended'
+          ? mmss((view.receipt && view.receipt.voiced_seconds) || view.duration || 0) : '0:00'}</span>
     </div>
 
     <div class="call-stage">
@@ -444,6 +494,7 @@ route('call', async () => {
                  <button class="end" type="button" data-end aria-label="${t('call.end')}">${icon('close')}</button>`}
       </div>
 
+      ${ended && view.receipt ? receiptBlock(view.receipt) : ''}
       ${ended ? html`
         <button class="btn accent block lg mt-24" type="button" id="call-detail-cta">${t('call.viewDetail')}</button>`
         : html`
@@ -486,7 +537,11 @@ function paintCall() {
     top.textContent = call.status === 'ended' ? t('call.endedTop')
       : call.status === 'ringing' ? t('call.ringingTop') : t('call.live');
   }
-  if (elapsed) elapsed.textContent = mmss(call.status === 'ended' ? call.duration : callElapsed());
+  if (elapsed) {
+    elapsed.textContent = mmss(call.status === 'ended'
+      ? ((call.receipt && call.receipt.voiced_seconds) || call.duration || 0)
+      : Math.floor((call.voicedMs || 0) / 1000));
+  }
   if (wave) {
     wave.classList.toggle('silent', Boolean(call.muted));
     wave.classList.toggle('speaking', call.phase === 'speaking');
@@ -496,6 +551,9 @@ function paintCall() {
   if (screen && call.status !== 'ended') {
     screen.dataset.phase = call.phase || 'listening';
     screen.dataset.mic = call.mic || 'unknown';
+    // "Connected" for tests and assistive tech. The clock can no longer serve
+    // as that signal: it shows voiced time, which stays 0:00 through silence.
+    screen.dataset.status = call.status;
   }
   const notice = document.getElementById('call-notice');
   if (notice) {
@@ -743,19 +801,30 @@ async function speakLine(text) {
   if (!call || call.status !== 'active' || !text) return;
   if (speakingMode() === 'silent') {
     // Nothing can make sound. Keep the caption and move on; the screen already
-    // carries the notice set at connect time.
+    // carries the notice set at connect time. No sound means no voiced time.
     if (!call.notice) { call.notice = t('call.silentEngine'); paintCall(); }
+    if (!call.audioStarted) { call.audioStarted = true; sendHeartbeat({ audio_started: true }); }
     return;
   }
   const profile = voiceProfile();
   call.phase = 'speaking';
+  call.audible = true;
   paintCall();
   const result = await speak(text, {
     voiceId: profile.voice_id,
     rate: profile.rate,
     pitch: profile.pitch,
     locale: state.locale,
+    onStart: () => {
+      // The billing clock starts at the companion's first audible word, not
+      // at the dial: connecting and ringing are never charged.
+      if (call && !call.audioStarted) {
+        call.audioStarted = true;
+        sendHeartbeat({ audio_started: true });
+      }
+    },
   });
+  if (call) call.audible = false;
   if (!call || call.status !== 'active') return;
   if (result.interrupted) return;      // bargeIn already moved the phase
   call.phase = 'listening';
@@ -766,15 +835,30 @@ async function speakLine(text) {
 function startTickers() {
   if (!call) return;
   stopCall();
-  // Clock: cheap, once a second, and only while the screen is mounted.
+  if (typeof call.voicedMs !== 'number') call.voicedMs = 0;
+  call.lastTick = Date.now();
+  // Voiced time: the union of "the companion is audibly speaking" and "the
+  // microphone hears the user". Either one counts once, so talking over each
+  // other is not double-billed. Silence counts for nothing — that is the whole
+  // point of billing on voiced seconds.
   call.tickers.push(setInterval(() => {
-    if (!call) return;
-    if (call.status === 'active') {
-      const el = document.getElementById('call-elapsed');
-      if (el) el.textContent = mmss(callElapsed());
-      checkWarning();
-    }
+    if (!call || call.status !== 'active') return;
+    const now = Date.now();
+    const dt = Math.min(1000, now - (call.lastTick || now));
+    call.lastTick = now;
+    const companionAudible = call.phase === 'speaking' && call.audible;
+    const userAudible = !call.muted && call.monitor && call.monitor.isSpeaking && call.monitor.isSpeaking();
+    if (companionAudible || userAudible) call.voicedMs += dt;
+  }, 200));
+  // The number on screen is the voiced time, the unit the bill is in.
+  call.tickers.push(setInterval(() => {
+    if (!call || call.status !== 'active') return;
+    const el = document.getElementById('call-elapsed');
+    if (el) el.textContent = mmss(Math.floor(call.voicedMs / 1000));
   }, 1000));
+  // Heartbeat: proof of life, the voiced report, and the server's verdict on
+  // whether the call has reached its cap or run out of minutes.
+  call.tickers.push(setInterval(() => { sendHeartbeat(); }, 10000));
   // Silence ladder. This build carries text, not audio, so the "silence" is a
   // pause in typing and the rung is reported rather than the wall time — the
   // server needs the rung to pick 3s / 8s / 15s wording.
@@ -807,18 +891,53 @@ function scheduleSilence() {
   void rungs;
 }
 
-async function checkWarning() {
-  if (!call || !call.id || call.warned || call.status !== 'active') return;
-  if (callElapsed() < 30) return;
+async function sendHeartbeat(extra) {
+  if (!call || !call.id || call.status !== 'active') return;
+  const id = call.id;
+  let res;
   try {
-    const w = await api.get(`/calls/${call.id}/warning`);
-    if (!w.should_warn) return;
+    res = await api.post(`/calls/${id}/heartbeat`, {
+      voiced_ms: Math.round(call.voicedMs || 0),
+      audio_started: Boolean(call.audioStarted),
+      phase: call.phase,
+      ...(extra || {}),
+    });
+  } catch (e) {
+    return;   // a missed beat is harmless; thirty seconds of them end the call
+  }
+  if (!call || call.id !== id) return;
+  if (res.ended) {
+    // The server closed the call: cap reached, minutes gone, or this phone was
+    // silent too long. Show its receipt instead of guessing one.
+    adoptEnded(res, res.end_reason || (res.receipt && res.receipt.end_reason));
+    return;
+  }
+  if (res.should_warn && !call.warned) {
     call.warned = true;
-    call.warning = w.near_soft_cap
-      ? t('call.wrapUp')
-      : t('call.lowMinutes', { left: minutesLabel(w.seconds_left) });
+    call.warning = res.hard_cap
+      ? t('call.minorEnding', { left: minutesLabel(res.ends_in_seconds || 0) })
+      : res.near_soft_cap
+        ? t('call.wrapUp')
+        : t('call.lowMinutes', { left: minutesLabel(res.seconds_left_after_call || 0) });
     paintCall();
-  } catch (e) { /* a warning is best-effort; end_call still bills correctly */ }
+  }
+}
+
+/** Turn a server-side end into the in-place receipt. */
+async function adoptEnded(res, reason) {
+  if (!call) return;
+  const snapshot = call;
+  stopCall();
+  const receipt = res.receipt || (res.session && res.session.receipt) || null;
+  call = {
+    ...snapshot, status: 'ended', line: '', receipt,
+    duration: receipt ? receipt.total_seconds : (res.session ? res.session.duration_seconds : 0),
+    billed: receipt ? receipt.billed_seconds : (res.session ? res.session.billed_seconds : 0),
+    endReason: reason, endedAt: Date.now(),
+  };
+  toast(tf(`callEnd.${reason}`, t('call.toastEnded', { duration: mmss(call.duration) }),
+    { name: companionName() }));
+  await renderApp();
 }
 
 /**
@@ -844,6 +963,7 @@ async function sendTurn(text, clip) {
     silence_ms: 0,
     elapsed_seconds: callElapsed(),
     interrupted: Boolean(call.interrupted),
+    voiced_ms: Math.round(call.voicedMs || 0),
   };
   if (clip && clip.blob && clip.blob.size) {
     try {
@@ -912,28 +1032,50 @@ async function sayTurn(text, silenceMs) {
 
 async function finishCall(reason, opts) {
   if (!call || !call.id) { go('voice'); return; }
-  const duration = callElapsed();
   const snapshot = call;
   stopCall();
   try {
+    // Only the voiced time is reported; how long the call lasted is the
+    // server's to measure. Ending twice returns the same receipt.
     const res = await api.post(`/calls/${snapshot.id}/end`, {
-      duration_seconds: duration,
-      silence_seconds: 0,
+      voiced_ms: Math.round(snapshot.voicedMs || 0),
       end_reason: reason,
     });
+    const receipt = res.receipt || (res.session && res.session.receipt) || null;
     call = {
-      ...snapshot, status: 'ended', line: '',
-      duration: res.session.duration_seconds, billed: res.session.billed_seconds,
+      ...snapshot, status: 'ended', line: '', receipt,
+      duration: receipt ? receipt.total_seconds : res.session.duration_seconds,
+      billed: receipt ? receipt.billed_seconds : res.session.billed_seconds,
       endedAt: Date.now(),
     };
-    if (!opts || !opts.silent) toast(t('call.toastEnded', { duration: mmss(res.session.duration_seconds) }));
+    if (!opts || !opts.silent) toast(t('call.toastEnded', { duration: mmss(call.duration) }));
   } catch (err) {
-    call = { ...snapshot, status: 'ended', duration, billed: 0 };
+    call = { ...snapshot, status: 'ended', duration: 0, billed: 0 };
     toast(err.display || err.message || t('call.endFail'), 'error');
   }
   // Repaint in place rather than re-routing: a route change would re-run
   // `beginCall` and immediately dial again.
   await renderApp();
+}
+
+/**
+ * The receipt: total, with sound, silence, billed, where the minutes came
+ * from, and anything unusual. Its lines sum to the billed number by
+ * construction — the server guarantees that, this only lays it out.
+ */
+function receiptBlock(r) {
+  const flags = (r.flags || []).filter((f) => f !== 'gift_call');
+  return html`
+  <div class="call-receipt" id="call-receipt">
+    <div class="receipt-row"><span>${t('callDetail.duration')}</span><b>${mmss(r.total_seconds)}</b></div>
+    <div class="receipt-row"><span>${t('callDetail.voiced')}</span><b>${mmss(r.voiced_seconds)}</b></div>
+    <div class="receipt-row"><span>${t('callDetail.forgiven')}</span><b>${mmss(r.silence_seconds)}</b></div>
+    <div class="receipt-row total"><span>${t('callDetail.billedLine')}</span><b>${mmss(r.billed_seconds)}</b></div>
+    ${(r.breakdown || []).map((d) => html`
+      <div class="receipt-row source"><span>${tf(`callSource.${d.source}`, d.source)}</span><b>${mmss(d.seconds)}</b></div>`)}
+    ${(r.flags || []).includes('gift_call') ? html`<p class="tiny mt-8">${t('callFlag.gift_call', { name: companionName() })}</p>` : ''}
+    ${flags.map((f) => html`<p class="tiny mt-8 receipt-flag" data-flag="${f}">${tf(`callFlag.${f}`, f)}</p>`)}
+  </div>`;
 }
 
 /* ============================================================ call detail */
@@ -969,10 +1111,12 @@ route('callDetail', async () => {
       <div class="settings-group">
         <div class="setting"><span class="label">${t('callDetail.duration')}</span>
           <span class="value">${mmss(data.duration_seconds)}</span></div>
+        <div class="setting"><span class="label">${t('callDetail.voiced')}</span>
+          <span class="value">${mmss(data.voiced_seconds || 0)}</span></div>
         <div class="setting"><span class="label">${t('callDetail.deducted')}</span>
           <span class="value">${mmss(data.billed_seconds)}</span></div>
         <div class="setting"><span class="label">${t('callDetail.forgiven')}</span>
-          <span class="value">${mmss(data.silence_forgiven_seconds || 0)}</span></div>
+          <span class="value">${mmss(data.silence_seconds || 0)}</span></div>
         <div class="setting"><span class="label">${t('callDetail.remaining')}</span>
           <span class="value">${minutesLabel(q.seconds_left || 0)}</span></div>
       </div>
@@ -986,6 +1130,11 @@ route('callDetail', async () => {
               <span class="quota-bar"><i class="${b.source}"></i></span>
               <span class="quota-value">${mmss(b.seconds)}</span>
             </div>`)}
+        </div>` : ''}
+
+      ${data.receipt && (data.receipt.flags || []).length ? html`
+        <div class="stack mt-12">
+          ${data.receipt.flags.map((f) => html`<p class="tiny receipt-flag" data-flag="${f}">${tf(`callFlag.${f}`, f, { name })}</p>`)}
         </div>` : ''}
 
       ${data.unfinished_thread ? html`

@@ -546,7 +546,7 @@ await c.waitFor("document.querySelector('.call-screen')", 20000);
    server has answered, so a non-zero elapsed time is the honest "connected"
    signal to wait for — a fixed sleep raced it on the emulator and the test
    then measured a call that was still live. */
-await c.waitFor("document.querySelector('#call-elapsed') && document.querySelector('#call-elapsed').textContent !== '0:00'", 20000);
+await c.waitFor("document.querySelector('#call-screen[data-status=\"active\"]')", 20000);
 await sleep(400);
 await SHOT('20-call');
 const liveTop = await c.evaluate(`(document.querySelector('#call-top-label')||{}).textContent || ''`);
@@ -574,6 +574,21 @@ const callEndText = await c.evaluate(`(document.querySelector('.call-screen')||{
 check(/talked for|ended/i.test(callEndText), 'ending the call settles into an ended state with a receipt', {
   hash: await HASH(), sample: callEndText.slice(0, 80),
 });
+/* The same billing code runs inside the APK (Chaquopy). Its receipt must add
+   up exactly like the server's: source lines = billed, sound + silence = total. */
+const deviceReceipt = await c.evaluate(`(async () => {
+  // Same base the app itself uses: index.html resolves it into meta[wy-api].
+  const base = (document.querySelector('meta[name=wy-api]') || {}).content || '/api/v1';
+  const tok = localStorage.getItem('wy_token');
+  const res = await fetch(base + '/calls', { headers: { Authorization: 'Bearer ' + tok } }).then(r => r.json());
+  const r = ((res.data.items || [])[0] || {}).receipt || {};
+  const sum = (r.breakdown || []).reduce((a, d) => a + d.seconds, 0);
+  return JSON.stringify({ block: !!document.querySelector('#call-receipt'), billed: r.billed_seconds,
+    sum, total: r.total_seconds, voiced: r.voiced_seconds, silence: r.silence_seconds });
+})()`);
+const dr = JSON.parse(deviceReceipt || '{}');
+check(dr.block && dr.sum === dr.billed && dr.total === dr.voiced + dr.silence,
+  'the in-app backend bills the call and its receipt adds up', dr);
 
 /* Calling again dials again. Reaching the route is not enough: the receipt is a
    state of this screen, so both entry points go through `startNewCall()`. */
@@ -581,7 +596,7 @@ await c.evaluate(`location.hash = '#/space'`);
 await c.waitFor("document.querySelector('#space-call')", 20000);
 await sleep(400);
 await TAP('#space-call', 600);
-await c.waitFor("document.querySelector('#call-elapsed') && document.querySelector('#call-elapsed').textContent !== '0:00'", 25000);
+await c.waitFor("document.querySelector('#call-screen[data-status=\"active\"]')", 25000);
 const secondCall = await c.evaluate(`({
   cta: !!document.querySelector('#call-detail-cta'),
   end: !!document.querySelector('[data-end]'),

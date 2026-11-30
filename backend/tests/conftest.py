@@ -81,3 +81,46 @@ def send(client: TestClient, headers: dict, conversation_id: str, text: str) -> 
                       headers=headers)
     assert res.status_code == 202, res.text
     return res.json()["data"]
+
+def talk(client: TestClient, user: dict, total: int, voiced: int | None = None,
+         *, end: dict | None = None, turns: list[str] | None = None) -> dict:
+    """Make a real call of `total` server-seconds, `voiced` of them with sound.
+
+    Since v2.3 the server owns the clock: the length of a call is what elapsed
+    between the first utterance and the hang-up on *its* clock, and whatever
+    the client claims is clamped to that. So a test can no longer just post
+    `duration_seconds`; it has to let the time pass. This freezes the voice
+    clock, starts the call, advances by `total`, reports `voiced`, and puts the
+    previous clock back.
+    """
+    from datetime import timedelta
+
+    from app import voice
+
+    previous = voice._CLOCK
+    t0 = voice._now()
+    voice.set_clock(lambda: t0)
+    try:
+        res = client.post("/api/v1/calls", headers=user["headers"], json={})
+        assert res.status_code == 201, res.text
+        sid = res.json()["data"]["session"]["id"]
+        hb = client.post(f"/api/v1/calls/{sid}/heartbeat", headers=user["headers"],
+                         json={"audio_started": True, "voiced_ms": 0})
+        assert hb.status_code == 200, hb.text
+        for i, text in enumerate(turns or []):
+            r = client.post(f"/api/v1/calls/{sid}/turns", headers=user["headers"],
+                            json={"text": text, "at_ms": (i + 1) * 1000})
+            assert r.status_code == 200, r.text
+        voice.set_clock(lambda: t0 + timedelta(seconds=total))
+        payload = {"voiced_ms": int((total if voiced is None else voiced) * 1000)}
+        payload.update(end or {})
+        res = client.post(f"/api/v1/calls/{sid}/end", headers=user["headers"], json=payload)
+        assert res.status_code == 200, res.text
+        data = res.json()["data"]
+        data["session_id"] = sid
+        return data
+    finally:
+        if previous is None:
+            voice.reset_clock()
+        else:
+            voice.set_clock(previous)

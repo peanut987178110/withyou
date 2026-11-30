@@ -35,11 +35,12 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import math
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import audio_store, content, locales, mock_ai, voice_engine
+from . import audio_store, billing, content, locales, mock_ai, voice_engine
 from .core import (
     ApiError, connect, new_id, utcnow,
 )
@@ -55,15 +56,11 @@ STEADY_STATE_PER_WEEK = 1.0         # R-4.2: 0.5–1 per week
 STEADY_STATE_MAX_PER_MONTH = 4
 MIN_GAP_HOURS = 48
 MAX_AI_CONTACTS_PER_DAY = 1         # ≤1 T2+T3 per 24h
-SOFT_CAP_SECONDS = 600              # R-4.4: 10-minute soft cap
-MINOR_SOFT_CAP_SECONDS = 300        # R-4.8: minor mode caps a call at 5 min
 MINOR_QUIET_HOURS = (22, 8)         # R-4.8: no calls 22:00–08:00 in minor mode
-SILENCE_FORGIVENESS = 0.40          # R-4.5: silence up to 40% not billed
-BILL_MIN_SECONDS = 10               # R-4.5: 10s minimum
-FREE_MONTHLY_SECONDS = 180          # R-4.5: 3 min/month on free
-PLAN_MONTHLY_SECONDS = 3600         # R-4.5: 60 min/month on Plus
-PACK_MINUTES = 10
-PACK_PRICE_CENTS = 600              # 6元 / 10 min
+# Billing numbers (allowances, caps, the 10-second floor, pack price, overdraft)
+# moved to billing.DEFAULTS in v2.3 so they are configurable in one place.
+# The old "silence up to 40% is free" rule is gone: a call is billed on its
+# voiced seconds, so silence is free without a percentage to explain.
 
 WEEKDAY_START_HOUR = 9              # R-4.2: no weekday 09:00–19:00
 WEEKDAY_END_HOUR = 19
@@ -160,126 +157,69 @@ def update_settings(conn: sqlite3.Connection, user: dict[str, Any],
 
 
 # --------------------------------------------------------------------- quota
+# The pools, the deduction order and the pack rules live in billing.py. These
+# wrappers keep the names the rest of this module and the routes already use.
 
 def quota_row(conn: sqlite3.Connection, user: dict[str, Any]) -> dict[str, Any]:
-    month = _month_bucket(user)
-    row = conn.execute("SELECT * FROM voice_quota WHERE user_id=? AND month=?",
-                       (user["id"], month)).fetchone()
-    if not row:
-        conn.execute(
-            "INSERT INTO voice_quota(user_id, month, created_at) VALUES (?,?,?)",
-            (user["id"], month, _iso(_now())),
-        )
-        row = conn.execute("SELECT * FROM voice_quota WHERE user_id=? AND month=?",
-                           (user["id"], month)).fetchone()
-    return dict(row)
-
-
-def _pack_seconds(conn: sqlite3.Connection, user_id: str) -> int:
-    row = conn.execute("SELECT COALESCE(SUM(seconds_left),0) FROM voice_packs WHERE user_id=?",
-                       (user_id,)).fetchone()
-    return int(row[0] or 0)
+    return billing.quota_row(conn, user)
 
 
 def quota_payload(conn: sqlite3.Connection, user: dict[str, Any],
-                  is_plus: bool) -> dict[str, Any]:
-    """What the settings screen and the in-call warning both read."""
-    row = quota_row(conn, user)
-    packs = _pack_seconds(conn, user["id"])
-    free_total = FREE_MONTHLY_SECONDS
-    plan_total = PLAN_MONTHLY_SECONDS if is_plus else 0
-    gift_left = max(0, int(row["gift_seconds"]) - int(row["free_seconds_used"]))
-    used_free = int(row["free_seconds_used"])
-    free_left = max(0, free_total - max(0, used_free - int(row["gift_seconds"])))
-    plan_left = max(0, plan_total - int(row["plan_seconds_used"]))
-    total_left = gift_left + plan_left + packs + (free_left if not is_plus else 0)
+                  is_plus: bool | None = None) -> dict[str, Any]:
+    """What the quota page, the call screen and every receipt read.
+
+    Five pools, each with total and remaining, and `seconds_left` is their sum
+    — so the page can reconcile itself line by line. (The old payload counted
+    free minutes into the total for Plus users without listing them, which is
+    the mismatch the v2.3 requirement called out.)
+    """
+    bal = billing.balances(conn, user)
+    pools = bal["pools"]
+    tier = bal["tier"]
+    settings = settings_row(conn, user["id"])
+    cap = billing.call_cap(conn, user, settings)
+    gate = billing.pack_gate(conn, user)
+    cfg = billing.tier_cfg(tier, conn)
+    plan_left = pools["plan"]["left"]
+    carry_next = min(plan_left, int(pools["plan"]["total"] * float(cfg["carry_ratio"])))
     return {
-        "month": row["month"],
-        "plan": "plus" if is_plus else "free",
-        "free_seconds_total": free_total,
-        "free_seconds_left": free_left,
-        "plan_seconds_total": plan_total,
+        "month": bal["month"],
+        "tier": tier,
+        "plan": tier,                      # kept for older clients
+        "sources": [{"source": k, **pools[k]} for k in billing.SOURCES],
+        "seconds_left": bal["seconds_left"],
+        "gift_seconds_left": pools["gift"]["left"],
+        "free_seconds_total": pools["free"]["total"],
+        "free_seconds_left": pools["free"]["left"],
+        "carry_seconds_total": pools["carry"]["total"],
+        "carry_seconds_left": pools["carry"]["left"],
+        "plan_seconds_total": pools["plan"]["total"],
         "plan_seconds_left": plan_left,
-        "pack_seconds_left": packs,
-        "gift_seconds_left": gift_left,
-        "seconds_left": total_left,
+        "pack_seconds_left": pools["pack"]["left"],
+        # "If you stop now, this much moves to next month" — shown on the page
+        # so carry-over is a visible benefit rather than a rule in the terms.
+        "carry_next_estimate_seconds": carry_next,
+        "carry_ratio": float(cfg["carry_ratio"]),
+        "call_cap_seconds": cap["seconds"],
+        "call_cap_basis": cap["basis"],
+        "voice_notes_use_minutes": False,
+        "pack_minutes": int(billing.get("pack_minutes", conn)),
+        "pack_price_cents": int(billing.get("pack_price_cents", conn)),
+        "pack_currency": "USD",
+        "pack_purchasable": gate["allowed"],
+        "packs": billing.packs_payload(conn, user),
         "ai_calls_unlocked": ai_calls_unlocked(conn, user),
         "ai_calls_used_this_month": ai_contacts_this_month(conn, user),
         "voicemails_used_this_month": voicemails_this_month(conn, user),
         "voicemails_per_month": T3_PER_MONTH,
-        "pack_minutes": PACK_MINUTES,
-        "pack_price_cents": PACK_PRICE_CENTS,
     }
-
-
-def _spend(conn: sqlite3.Connection, user: dict[str, Any], seconds: int) -> dict[str, Any]:
-    """Deduct in priority order: gift → plan → pack → free, per R-4.5.
-
-    Returns the breakdown the call detail page shows. Never leaves a negative
-    balance: the caller sizes the call to what is left.
-    """
-    row = quota_row(conn, user)
-    remaining = max(0, int(seconds))
-    detail: list[dict[str, Any]] = []
-
-    def take(source: str, available: int) -> int:
-        nonlocal remaining
-        used = min(remaining, max(0, available))
-        if used:
-            detail.append({"source": source, "seconds": used})
-            remaining -= used
-        return used
-
-    gift_avail = max(0, int(row["gift_seconds"]) - int(row["free_seconds_used"]))
-    used_gift = take("gift", gift_avail)
-    free_avail = max(0, FREE_MONTHLY_SECONDS - max(0, int(row["free_seconds_used"]) - int(row["gift_seconds"])))
-    used_free = take("free", free_avail)
-    plan_avail = max(0, PLAN_MONTHLY_SECONDS - int(row["plan_seconds_used"]))
-    used_plan = take("plan", plan_avail)
-    used_pack = 0
-    if remaining:
-        used_pack = take("pack", _pack_seconds(conn, user["id"]))
-        if used_pack:
-            _consume_packs(conn, user["id"], used_pack)
-
-    conn.execute(
-        "UPDATE voice_quota SET free_seconds_used=free_seconds_used+?,"
-        " plan_seconds_used=plan_seconds_used+? WHERE user_id=? AND month=?",
-        (used_gift + used_free, used_plan, user["id"], row["month"]),
-    )
-    return {"charged_seconds": sum(d["seconds"] for d in detail), "breakdown": detail,
-            "unbilled_seconds": remaining}
-
-
-def _consume_packs(conn: sqlite3.Connection, user_id: str, seconds: int) -> None:
-    left = seconds
-    rows = conn.execute(
-        "SELECT * FROM voice_packs WHERE user_id=? AND seconds_left>0 ORDER BY created_at",
-        (user_id,),
-    ).fetchall()
-    for row in rows:
-        if left <= 0:
-            break
-        take = min(left, int(row["seconds_left"]))
-        conn.execute("UPDATE voice_packs SET seconds_left=seconds_left-? WHERE id=?",
-                     (take, row["id"]))
-        left -= take
 
 
 def buy_pack(conn: sqlite3.Connection, user: dict[str, Any],
              idem_replay: dict[str, Any] | None = None) -> dict[str, Any]:
     if idem_replay is not None:
         return idem_replay
-    pack_id = new_id("vpk")
-    conn.execute(
-        "INSERT INTO voice_packs(id,user_id,minutes,seconds_left,price_cents,created_at)"
-        " VALUES (?,?,?,?,?,?)",
-        (pack_id, user["id"], PACK_MINUTES, PACK_MINUTES * 60,
-         PACK_PRICE_CENTS, _iso(_now())),
-    )
-    return {"pack_id": pack_id, "minutes": PACK_MINUTES,
-            "price_cents": PACK_PRICE_CENTS, "auto_renew": False,
-            "seconds_added": PACK_MINUTES * 60}
+    return billing.buy_pack(conn, user)
 
 
 # ---------------------------------------------------------- authorization chain
@@ -547,6 +487,16 @@ def evaluate_trigger(conn: sqlite3.Connection, user: dict[str, Any], payload: di
             return {"trigger_id": trigger_id, "decision": "suppressed",
                     "detail": {"why": "probe_answered"}, "reused": False}
 
+    # One live call per user. A companion ringing in the middle of a call
+    # would be rejected by the unique index anyway; deciding it here keeps the
+    # trigger log honest about why nothing happened.
+    reap_stale(conn, user)
+    if live_session(conn, user) is not None:
+        _record_trigger(conn, user["id"], trigger_id, kind, reason, "suppressed",
+                        {"why": "in_call"})
+        return {"trigger_id": trigger_id, "decision": "suppressed",
+                "detail": {"why": "in_call"}, "reused": False}
+
     first_ever = not _any_inbound_contact(conn, user["id"])
     session = create_session(conn, user, direction="inbound", trigger_id=trigger_id,
                              free_first=first_ever, reason=reason)
@@ -568,9 +518,21 @@ def _any_inbound_contact(conn: sqlite3.Connection, user_id: str) -> bool:
 def create_session(conn: sqlite3.Connection, user: dict[str, Any], *,
                    direction: str, trigger_id: str | None = None,
                    free_first: bool = False, reason: str = "") -> dict[str, Any]:
-    """Open a CallSession. T1 is user-initiated; T2 is the AI calling."""
+    """Open a CallSession. T1 is user-initiated; T2 is the AI calling.
+
+    Before refusing a second call, sessions whose client stopped sending
+    heartbeats are closed. Otherwise a phone that crashed mid-call would hold
+    the one-call-per-user lock and the user could not call again until someone
+    cleaned it up by hand.
+    """
     companion = _companion(conn, user)
     settings = settings_row(conn, user["id"])
+    reap_stale(conn, user)
+    live = live_session(conn, user)
+    if live is not None:
+        raise ApiError(409, "CALL_IN_PROGRESS",
+                       "There's already a call open. Finish it before starting another.",
+                       {"session_id": live["id"]})
     if direction == "outbound":
         if not settings["calls_enabled"]:
             raise ApiError(403, "CALLS_DISABLED",
@@ -578,29 +540,75 @@ def create_session(conn: sqlite3.Connection, user: dict[str, Any], *,
         if settings["minor_mode"] and _minor_quiet_now(user):
             raise ApiError(403, "MINOR_CALL_HOURS",
                            "Calls are not available between 22:00 and 08:00 in minor mode.")
-        left = quota_payload(conn, user, _is_plus(user))["seconds_left"]
+        left = billing.balances(conn, user)["seconds_left"]
         if left <= 0 and not free_first:
+            billing.track(conn, user["id"], "voice_quota_exhausted",
+                          {"tier": billing.tier_of(user)})
             raise ApiError(402, "QUOTA_EXHAUSTED",
-                           "You're out of voice minutes this month. You can still send voice notes.")
+                           "You're out of voice minutes this month. You can still send voice notes.",
+                           {"pack_purchasable": billing.pack_gate(conn, user)["allowed"]})
+    cap = billing.call_cap(conn, user, settings)
     session_id = new_id("call")
-    conn.execute(
-        "INSERT INTO call_sessions(id,user_id,companion_id,direction,status,trigger_id,"
-        "ring_started_at,quota_source,transcript,created_at,unfinished_thread)"
-        " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-        (session_id, user["id"], companion["id"], direction,
-         "ringing" if direction == "inbound" else "active",
-         trigger_id, _iso(_now()),
-         "gift" if free_first else None, "[]", _iso(_now()), ""),
-    )
+    now = _iso(_now())
+    try:
+        conn.execute(
+            "INSERT INTO call_sessions(id,user_id,companion_id,direction,status,trigger_id,"
+            "ring_started_at,quota_source,transcript,created_at,unfinished_thread,"
+            "last_seen_at,tier,cap_seconds,cap_basis)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (session_id, user["id"], companion["id"], direction,
+             "ringing" if direction == "inbound" else "active",
+             trigger_id, now, "gift" if free_first else None, "[]", now, "",
+             now, billing.tier_of(user), cap["seconds"], cap["basis"]),
+        )
+    except sqlite3.IntegrityError:
+        # Two dials raced past the check above; the index let only one through.
+        raise ApiError(409, "CALL_IN_PROGRESS",
+                       "There's already a call open. Finish it before starting another.")
     if direction == "outbound":
-        conn.execute("UPDATE call_sessions SET answered_at=? WHERE id=?", (_iso(_now()), session_id))
+        conn.execute("UPDATE call_sessions SET answered_at=? WHERE id=?", (now, session_id))
     row = conn.execute("SELECT * FROM call_sessions WHERE id=?", (session_id,)).fetchone()
     return session_json(dict(row))
 
 
-def soft_cap_for(settings: dict[str, Any]) -> int:
-    """R-4.4 10 minutes; R-4.8 five minutes when minor mode is on."""
-    return MINOR_SOFT_CAP_SECONDS if settings["minor_mode"] else SOFT_CAP_SECONDS
+def soft_cap_for(settings: dict[str, Any], user: dict[str, Any] | None = None,
+                 conn: sqlite3.Connection | None = None) -> int:
+    """Seconds one call may run. Kept for callers that only need the number."""
+    if user is None:
+        return int(billing.get("minor_cap_seconds")) if settings.get("minor_mode") else             int(billing.tier_cfg("free")["call_cap_minutes"] * 60)
+    return billing.call_cap(conn, user, settings)["seconds"]
+
+
+def live_session(conn: sqlite3.Connection, user: dict[str, Any]) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM call_sessions WHERE user_id=? AND status IN ('ringing','active')"
+        " ORDER BY created_at DESC LIMIT 1", (user["id"],)).fetchone()
+
+
+def reap_stale(conn: sqlite3.Connection, user: dict[str, Any]) -> list[str]:
+    """Close calls whose client went quiet for longer than the heartbeat timeout.
+
+    The bill is settled up to the last moment the client was heard from, not up
+    to now: silence after a disconnect is not something the user chose. Ringing
+    inbound calls past the ring window become missed calls, as before.
+    """
+    closed: list[str] = []
+    timeout = int(billing.get("heartbeat_timeout_seconds", conn))
+    rows = conn.execute(
+        "SELECT * FROM call_sessions WHERE user_id=? AND status IN ('ringing','active')",
+        (user["id"],)).fetchall()
+    for row in rows:
+        if row["status"] == "ringing":
+            started = _parse(row["ring_started_at"])
+            if started and _now() - started > timedelta(seconds=RING_TIMEOUT_SECONDS):
+                _finish_missed(conn, user, row)
+                closed.append(row["id"])
+            continue
+        seen = _parse(row["last_seen_at"]) or _parse(row["answered_at"]) or _parse(row["created_at"])
+        if seen and _now() - seen > timedelta(seconds=timeout):
+            end_call(conn, user, row["id"], {}, reason_override="connection_lost", at=seen)
+            closed.append(row["id"])
+    return closed
 
 
 def _minor_quiet_now(user: dict[str, Any]) -> bool:
@@ -623,27 +631,37 @@ def call_row(conn: sqlite3.Connection, user: dict[str, Any], session_id: str) ->
 
 
 def session_json(row: dict[str, Any], *, detail: bool = False) -> dict[str, Any]:
+    receipt = None
+    if row.get("receipt"):
+        try:
+            receipt = json.loads(row["receipt"])
+        except (json.JSONDecodeError, TypeError):
+            receipt = None
     out = {
         "id": row["id"],
         "direction": row["direction"],
         "status": row["status"],
         "ring_started_at": row["ring_started_at"],
         "answered_at": row.get("answered_at"),
+        "billing_started_at": row.get("billing_started_at"),
         "ended_at": row.get("ended_at"),
+        # T, A, S, B in the requirement's notation.
         "duration_seconds": int(row.get("duration_seconds") or 0),
-        "billed_seconds": int(row.get("billed_seconds") or 0),
+        "voiced_seconds": int(row.get("voiced_seconds") or 0),
         "silence_seconds": int(row.get("silence_seconds") or 0),
-        # What the detail page labels "forgiven": silence up to 40% of the call.
-        "silence_forgiven_seconds": min(
-            int(row.get("silence_seconds") or 0),
-            int(int(row.get("duration_seconds") or 0) * SILENCE_FORGIVENESS),
-        ),
+        "billed_seconds": int(row.get("billed_seconds") or 0),
+        # Silence is never billed now, so "forgiven" is simply all of it. The
+        # key stays for older clients that read it.
+        "silence_forgiven_seconds": int(row.get("silence_seconds") or 0),
         "quota_source": row.get("quota_source"),
         "end_reason": row.get("end_reason"),
         "trigger_id": row.get("trigger_id"),
         "safety_level": row.get("safety_level"),
         "unfinished_thread": row.get("unfinished_thread") or "",
         "billing_detail": json.loads(row.get("billing_detail") or "[]"),
+        "cap_seconds": int(row.get("cap_seconds") or 0),
+        "cap_basis": row.get("cap_basis") or "voiced",
+        "receipt": receipt,
     }
     if detail:
         out["transcript"] = json.loads(row.get("transcript") or "[]")
@@ -661,8 +679,8 @@ def answer_call(conn: sqlite3.Connection, user: dict[str, Any], session_id: str)
     if started and _now() - started > timedelta(seconds=RING_TIMEOUT_SECONDS):
         _finish_missed(conn, user, row)
         raise ApiError(409, "CALL_MISSED", "The call ended. They left you a note.")
-    conn.execute("UPDATE call_sessions SET status='active', answered_at=? WHERE id=?",
-                 (_iso(_now()), session_id))
+    conn.execute("UPDATE call_sessions SET status='active', answered_at=?, last_seen_at=? WHERE id=?",
+                 (_iso(_now()), _iso(_now()), session_id))
     opener, used = _opener_for(conn, row, user, _companion(conn, user))
     _append_turn(conn, session_id, "assistant", opener, 0, memory_ids=used)
     return {"session": session_json(dict(call_row(conn, user, session_id))), "opener": opener}
@@ -770,14 +788,14 @@ def voicemail_json(row: dict[str, Any]) -> dict[str, Any]:
 def _append_turn(conn: sqlite3.Connection, session_id: str, role: str, content_text: str,
                  at_ms: int, kind: str = "speech", *, audio_key: str | None = None,
                  duration_ms: int = 0, interrupted: bool = False,
-                 memory_ids: list[str] | None = None) -> dict[str, Any]:
+                 memory_ids: list[str] | None = None, failed: bool = False) -> dict[str, Any]:
     tid = new_id("turn")
     conn.execute(
         "INSERT INTO call_turns(id,session_id,role,content,at_ms,kind,created_at,"
-        "audio_key,duration_ms,interrupted,memory_ids) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        "audio_key,duration_ms,interrupted,memory_ids,failed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (tid, session_id, role, content_text, int(at_ms), kind, _iso(_now()),
          audio_key, int(duration_ms or 0), 1 if interrupted else 0,
-         json.dumps(memory_ids or [], ensure_ascii=False)),
+         json.dumps(memory_ids or [], ensure_ascii=False), 1 if failed else 0),
     )
     return {"id": tid, "role": role, "content": content_text, "at_ms": int(at_ms),
             "kind": kind, "interrupted": bool(interrupted)}
@@ -848,6 +866,10 @@ def say(conn: sqlite3.Connection, user: dict[str, Any], session_id: str,
     row = call_row(conn, user, session_id)
     if row["status"] != "active":
         raise ApiError(409, "CONFLICT", "This call has ended.")
+    # A turn is proof of life and, if nothing had started the billing clock
+    # yet, the first moment there was certainly something to hear.
+    touch(conn, row, voiced_ms=payload.get("voiced_ms"), audio_started=True)
+    row = call_row(conn, user, session_id)
     text = str(payload.get("text") or "").strip()
     at_ms = int(payload.get("at_ms") or 0)
     silence = int(payload.get("silence_ms") or 0)
@@ -876,14 +898,27 @@ def say(conn: sqlite3.Connection, user: dict[str, Any], session_id: str,
                     "session": session_json(dict(call_row(conn, user, session_id)))}
         companion = _companion(conn, user)
         ctx = _call_context(conn, user, companion)
-        result = mock_ai.compose_reply(
-            user_text=text, name=companion["name"],
-            traits=json.loads(companion["traits"] or "[]"),
-            relationship_type=companion["relationship_type"],
-            level=ctx["level"], memories=ctx["memories"],
-            retrieval_enabled=True, history=ctx["history"],
-            region=user.get("region"), locale=user.get("locale"),
-        )
+        try:
+            result = mock_ai.compose_reply(
+                user_text=text, name=companion["name"],
+                traits=json.loads(companion["traits"] or "[]"),
+                relationship_type=companion["relationship_type"],
+                level=ctx["level"], memories=ctx["memories"],
+                retrieval_enabled=True, history=ctx["history"],
+                region=user.get("region"), locale=user.get("locale"),
+            )
+        except Exception:  # model or provider failure
+            # The user's words are kept, the turn is marked failed and its
+            # seconds are taken out of the bill. Raising would roll this whole
+            # transaction back and lose the very record that proves it failed.
+            _append_turn(conn, session_id, "user", text, at_ms, audio_key=audio_key,
+                         duration_ms=spoken_ms, failed=True)
+            conn.execute("UPDATE call_sessions SET failed_turns=failed_turns+1 WHERE id=?",
+                         (session_id,))
+            pk = locales.pack(user.get("locale"))
+            fallback = pk.get("call_turn_failed") or "Sorry — I lost that. Could you say it again?"
+            return {"reply": fallback, "blocked": False, "failed": True, "memory_used": [],
+                    "session": session_json(dict(call_row(conn, user, session_id)))}
         reply = _voice_safe(result["reply_text"])
         used = [m["id"] for m in ctx["memories"] if m["text"] and m["text"][:24] in reply]
         _append_turn(conn, session_id, "user", text, at_ms, audio_key=audio_key,
@@ -896,8 +931,6 @@ def say(conn: sqlite3.Connection, user: dict[str, Any], session_id: str,
     if spoke:
         _append_turn(conn, session_id, "assistant", reply, at_ms,
                      interrupted=interrupted, memory_ids=used)
-    _turn_effect(conn, user, row, duration_seconds=int(payload.get("elapsed_seconds") or 0),
-                 silence_seconds=silence // 1000 if silence else 0)
     return {"reply": reply, "blocked": False, "memory_used": used,
             "session": session_json(dict(call_row(conn, user, session_id)))}
 
@@ -951,72 +984,244 @@ def _silence_nudge(conn: sqlite3.Connection, user: dict[str, Any], row: Any,
     return ladder[2]
 
 
-def _turn_effect(conn: sqlite3.Connection, user: dict[str, Any], row: Any,
-                 *, duration_seconds: int, silence_seconds: int) -> None:
-    if duration_seconds > 0:
-        conn.execute("UPDATE call_sessions SET duration_seconds=?, silence_seconds=?"
-                     " WHERE id=?", (duration_seconds, silence_seconds, row["id"]))
+# ----------------------------------------------------------- live billing
+# v2.3: a call is billed on voiced seconds. The server owns the clock; the
+# client reports how many seconds had sound, and that report is clamped to the
+# server's elapsed time as it arrives and floored, at the end, by what the
+# server itself knows the companion said.
+
+def touch(conn: sqlite3.Connection, row: Any, *, voiced_ms: Any = None,
+          audio_started: bool = False) -> None:
+    """Record a sign of life; start the billing clock on the first utterance."""
+    now = _now()
+    sets: dict[str, Any] = {"last_seen_at": _iso(now)}
+    start = _parse(row["billing_started_at"])
+    if start is None and audio_started:
+        answered = _parse(row["answered_at"]) or now
+        start = max(answered, now)
+        sets["billing_started_at"] = _iso(start)
+    if voiced_ms is not None and start is not None:
+        try:
+            reported = max(0, int(voiced_ms))
+        except (TypeError, ValueError):
+            reported = 0
+        allowed = max(0, int((now - start).total_seconds() * 1000))
+        current = int(row["voiced_ms"] or 0)
+        # Monotonic, and never more sound than there was time.
+        sets["voiced_ms"] = max(current, min(reported, allowed))
+    cols = ", ".join(f"{k}=?" for k in sets)
+    conn.execute(f"UPDATE call_sessions SET {cols} WHERE id=?", (*sets.values(), row["id"]))
+
+
+def _billing_start(conn: sqlite3.Connection, row: Any) -> datetime | None:
+    start = _parse(row["billing_started_at"])
+    if start is None:
+        # The client never said sound had started (an old client, or one that
+        # crashed before the first word). Start a few seconds after the answer
+        # rather than never, so an opener cannot be fetched for free in a loop.
+        answered = _parse(row["answered_at"])
+        if answered is None:
+            return None
+        start = answered + timedelta(seconds=int(billing.get("connect_grace_seconds", conn)))
+    return start
+
+
+def _speech_floor(conn: sqlite3.Connection, session_id: str) -> tuple[float, float]:
+    """(seconds the companion certainly spoke, seconds of failed user turns)."""
+    rows = conn.execute("SELECT role, content, kind, interrupted, failed, duration_ms"
+                        " FROM call_turns WHERE session_id=?", (session_id,)).fetchall()
+    spoken = 0.0
+    failed = 0.0
+    for r in rows:
+        if r["role"] == "assistant" and not r["interrupted"] and r["kind"] != "system":
+            spoken += billing.speech_floor_seconds(r["content"], conn)
+        if r["role"] == "user" and r["failed"]:
+            failed += int(r["duration_ms"] or 0) / 1000.0
+    return spoken, failed
+
+
+def _measure(conn: sqlite3.Connection, user: dict[str, Any], row: Any,
+             end_at: datetime) -> dict[str, Any]:
+    """T, A, S and B for a call as of `end_at`, without writing anything."""
+    start = _billing_start(conn, row)
+    total = 0
+    if start is not None and end_at > start:
+        total = int((end_at - start).total_seconds())
+    basis = row["cap_basis"] or "voiced"
+    cap = int(row["cap_seconds"] or 0)
+    over_cap = 0
+    if basis == "wall" and cap and total > cap:
+        # Minor mode: five minutes of wall time, full stop.
+        total = cap
+    floor, failed = _speech_floor(conn, row["id"])
+    reported = int(row["voiced_ms"] or 0) / 1000.0
+    voiced = min(float(total), max(reported, floor))
+    voiced = max(0.0, voiced - failed)
+    if basis == "voiced" and cap and voiced > cap:
+        # Adults are capped on voiced time; anything past the cap is not billed.
+        over_cap = int(voiced - cap)
+        voiced = float(cap)
+    bill = billing.compute_bill(total, int(math.floor(voiced)),
+                                min_seconds=int(billing.get("bill_min_seconds", conn)))
+    return {**bill, "failed_seconds": int(failed), "over_cap_seconds": over_cap,
+            "cap_seconds": cap, "cap_basis": basis}
+
+
+def _is_safety(row: Any) -> bool:
+    return (row["safety_level"] or "") in ("S2", "S3")
+
+
+def live_status(conn: sqlite3.Connection, user: dict[str, Any], session_id: str) -> dict[str, Any]:
+    """What the call screen needs every few seconds: effective time, what is
+    left, whether to start wrapping up, and whether the call must end now."""
+    row = call_row(conn, user, session_id)
+    if row["status"] != "active":
+        return {"status": row["status"], "ended": True,
+                "session": session_json(dict(row), detail=False)}
+    m = _measure(conn, user, row, _now())
+    free_call = row["quota_source"] == "gift" or _is_safety(row)
+    left = billing.balances(conn, user)["seconds_left"]
+    grace = int(billing.get("overdraft_seconds", conn)) if billing.get("switch_overdraft_grace", conn) else 0
+    cap = m["cap_seconds"]
+    basis = m["cap_basis"]
+    used_for_cap = m["total"] if basis == "wall" else m["voiced"]
+    to_cap = max(0, cap - used_for_cap) if cap else None
+    to_quota = None if free_call else max(0, left + grace - m["billed"])
+    candidates = [x for x in (to_cap, to_quota) if x is not None]
+    ends_in = min(candidates) if candidates else None
+    warn_ratio = float(billing.get("warn_ratio", conn))
+    near_cap = bool(cap) and to_cap is not None and to_cap <= max(30, int(cap * warn_ratio))
+    near_quota = to_quota is not None and (
+        left - m["billed"] <= max(30, int(left * warn_ratio)) or left <= 60)
+    must_end = ends_in is not None and ends_in <= 0
+    reason = None
+    if must_end:
+        if to_cap is not None and to_cap <= 0:
+            reason = "minor_cap" if basis == "wall" else "soft_cap"
+        else:
+            reason = "quota"
+    return {
+        "status": "active", "ended": False,
+        "total_seconds": m["total"], "voiced_seconds": m["voiced"],
+        "silence_seconds": m["silence"], "billable_seconds": m["billed"],
+        "seconds_left": left, "seconds_left_after_call": max(0, left - m["billed"]),
+        "cap_seconds": cap, "cap_basis": basis, "hard_cap": basis == "wall",
+        "ends_in_seconds": ends_in,
+        "should_warn": bool(near_cap or near_quota),
+        "near_soft_cap": near_cap, "near_quota": near_quota,
+        "must_end": must_end, "end_reason": reason,
+        "pack_purchasable": (not free_call) and billing.pack_gate(conn, user)["allowed"],
+        "free_call": free_call,
+    }
+
+
+def heartbeat(conn: sqlite3.Connection, user: dict[str, Any], session_id: str,
+              payload: dict[str, Any]) -> dict[str, Any]:
+    """Sent every ~10 s by the call screen. Keeps the line alive, carries the
+    client's voiced time, and is where the server ends a call that has reached
+    its cap or run out of minutes — the client does not get to decide that."""
+    row = call_row(conn, user, session_id)
+    if row["status"] != "active":
+        return {"ended": True, "session": session_json(dict(row), detail=True),
+                "receipt": json.loads(row["receipt"]) if row["receipt"] else None}
+    touch(conn, row, voiced_ms=payload.get("voiced_ms"),
+          audio_started=bool(payload.get("audio_started")))
+    status = live_status(conn, user, session_id)
+    if status["must_end"]:
+        result = end_call(conn, user, session_id, {}, reason_override=status["end_reason"])
+        return {"ended": True, "end_reason": status["end_reason"], **result}
+    return status
 
 
 def warn_threshold(conn: sqlite3.Connection, user: dict[str, Any],
                    session_id: str) -> dict[str, Any]:
-    """R-4.5: at 10% remaining the companion announces and starts wrapping up."""
-    row = call_row(conn, user, session_id)
-    quota = quota_payload(conn, user, _is_plus(user))
-    left = quota["seconds_left"]
-    duration = int(row["duration_seconds"] or 0)
-    cap = soft_cap_for(settings_row(conn, user["id"]))
-    near_cap = cap - duration <= 60
-    return {"seconds_left": left,
-            "should_warn": near_cap or left <= max(30, int(duration * 0.1)),
-            "near_soft_cap": near_cap,
-            "soft_cap_seconds": cap,
-            "hard_cutoff": False}
+    """Kept for the warning route: the same numbers as the heartbeat."""
+    status = live_status(conn, user, session_id)
+    return {"seconds_left": status.get("seconds_left", 0),
+            "should_warn": status.get("should_warn", False),
+            "near_soft_cap": status.get("near_soft_cap", False),
+            "near_quota": status.get("near_quota", False),
+            "soft_cap_seconds": status.get("cap_seconds", 0),
+            "ends_in_seconds": status.get("ends_in_seconds"),
+            "hard_cutoff": status.get("hard_cap", False),
+            "pack_purchasable": status.get("pack_purchasable", False)}
 
 
 def end_call(conn: sqlite3.Connection, user: dict[str, Any], session_id: str,
-             payload: dict[str, Any]) -> dict[str, Any]:
-    """Close the call: forgive silence, bill per second, keep the open thread."""
+             payload: dict[str, Any], *, reason_override: str | None = None,
+             at: datetime | None = None) -> dict[str, Any]:
+    """Close the call and settle it, once.
+
+    B = min(max(A, 10), T), deducted gift → free → carry → plan → pack. A
+    repeated end returns the receipt frozen the first time, so a retry after a
+    network error can never charge twice. Measuring, deducting and writing the
+    receipt all happen in the caller's single transaction: if any of it fails,
+    none of it happened.
+    """
     row = call_row(conn, user, session_id)
     if row["status"] in ("ended", "missed", "failed"):
         return {"session": session_json(dict(row), detail=True),
-                "voicemail": None, "already": True}
-    duration = max(0, int(payload.get("duration_seconds") or row["duration_seconds"] or 0))
-    silence = max(0, int(payload.get("silence_seconds") or row["silence_seconds"] or 0))
-    reason = str(payload.get("end_reason") or "user_ended")
-    # R-4.8: minor mode is a hard five-minute ceiling, not just a warning. The
-    # client is told the same cap on /calls, so this only catches a stale one.
-    cap = soft_cap_for(settings_row(conn, user["id"]))
-    if duration > cap:
-        duration, reason = cap, "soft_cap"
-    thread = str(payload.get("unfinished_thread") or row["unfinished_thread"] or "")
+                "voicemail": None, "already": True,
+                "receipt": json.loads(row["receipt"]) if row["receipt"] else None,
+                "quota": quota_payload(conn, user)}
 
-    # Silence forgiveness: up to 40% of the call is not billed. Beyond that the
-    # excess is billed, because a call that is mostly silence still occupied the
-    # line — but the user is told exactly this on the detail page.
-    forgiven = min(silence, int(duration * SILENCE_FORGIVENESS))
-    billable = duration - forgiven
-    if billable and billable < BILL_MIN_SECONDS:
-        billable = min(BILL_MIN_SECONDS, duration)
+    end_at = at or _now()
+    if at is None:
+        # The final report of voiced time, clamped like every other report.
+        touch(conn, row, voiced_ms=payload.get("voiced_ms"))
+        row = call_row(conn, user, session_id)
+    reason = reason_override or str(payload.get("end_reason") or "user_ended")
+    m = _measure(conn, user, row, end_at)
+    flags: list[str] = []
+    if reason == "connection_lost":
+        flags.append("connection_lost")
+    if int(row["failed_turns"] or 0):
+        flags.append("failed_turns_not_billed")
+    if m["over_cap_seconds"]:
+        flags.append("over_cap_not_billed")
 
-    source = row["quota_source"]
-    billed = 0
+    billed = m["billed"]
+    deducted = 0
     breakdown: list[dict[str, Any]] = []
-    if source == "gift":
-        # First AI-initiated call: unlimited and free (R-4.1).
-        breakdown = [{"source": "gift", "seconds": billable}]
-    elif billable > 0:
-        spend = _spend(conn, user, billable)
-        billed = spend["charged_seconds"]
-        breakdown = spend["breakdown"] or []
+    if _is_safety(row):
+        # A call that reached a crisis response costs nothing, all of it.
+        flags.append("safety_free")
+        billed = 0
+    elif row["quota_source"] == "gift":
+        # The companion's first call: free, and nothing is deducted (R-4.1).
+        flags.append("gift_call")
+        breakdown = [{"source": "gift_call", "seconds": billed}] if billed else []
+    elif billed > 0:
+        spent = billing.spend(conn, user, billed)
+        breakdown = spent["breakdown"]
+        deducted = spent["deducted_seconds"]
+        if spent["forgiven_seconds"]:
+            flags.append("overdraft_forgiven")
 
+    receipt = {
+        "total_seconds": m["total"], "voiced_seconds": m["voiced"],
+        "silence_seconds": m["silence"], "billed_seconds": billed,
+        "deducted_seconds": deducted, "breakdown": breakdown,
+        "failed_turns": int(row["failed_turns"] or 0),
+        "failed_seconds_not_billed": m["failed_seconds"],
+        "over_cap_seconds_not_billed": m["over_cap_seconds"],
+        "flags": flags, "end_reason": reason,
+        "month": billing.month_key(user, end_at),
+        "cap_seconds": m["cap_seconds"], "cap_basis": m["cap_basis"],
+    }
     conn.execute(
         "UPDATE call_sessions SET status='ended', ended_at=?, duration_seconds=?,"
-        " billed_seconds=?, silence_seconds=?, end_reason=?, unfinished_thread=?,"
-        " billing_detail=? WHERE id=?",
-        (_iso(_now()), duration, billed, silence, reason, thread,
-         json.dumps(breakdown), session_id),
+        " voiced_seconds=?, silence_seconds=?, billed_seconds=?, end_reason=?,"
+        " billing_detail=?, receipt=? WHERE id=?",
+        (_iso(end_at), m["total"], m["voiced"], m["silence"], billed, reason,
+         json.dumps(breakdown), json.dumps(receipt, ensure_ascii=False), session_id),
     )
+    billing.track(conn, user["id"], "call_billed", {
+        "session_id": session_id, "total": m["total"], "voiced": m["voiced"],
+        "silence": m["silence"], "billed": billed, "reason": reason,
+        "tier": billing.tier_of(user)})
+    thread = str(payload.get("unfinished_thread") or row["unfinished_thread"] or "")
+    duration = m["total"]
     turns = conn.execute("SELECT * FROM call_turns WHERE session_id=? ORDER BY at_ms, created_at",
                          (session_id,)).fetchall()
     transcript = [{"role": r["role"], "content": r["content"], "at_ms": r["at_ms"],
@@ -1038,7 +1243,9 @@ def end_call(conn: sqlite3.Connection, user: dict[str, Any], session_id: str,
     note = _post_call_note(conn, user, session_id, thread)
     return {"session": session_json(dict(call_row(conn, user, session_id)), detail=True),
             "voicemail": voicemail, "voice_note": note,
-            "quota": quota_payload(conn, user, _is_plus(user))}
+            "quota": quota_payload(conn, user), "receipt": receipt}
+
+
 
 
 def _post_call_note(conn: sqlite3.Connection, user: dict[str, Any], session_id: str,

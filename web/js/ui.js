@@ -95,6 +95,9 @@ export function subscriptionLabel(sub) {
     none: 'sub.free', trial: 'sub.trial', active: 'sub.active', grace: 'sub.grace',
     canceled: 'sub.canceled', expired: 'sub.expired',
   };
+  // Pro is a tier of Plus, not a separate status, so it is named on top of
+  // whatever state the subscription is in.
+  if (sub.tier === 'pro' && sub.status === 'active') return t('sub.activePro');
   return t(map[sub.status] || 'sub.free');
 }
 

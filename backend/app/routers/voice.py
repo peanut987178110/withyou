@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
-from .. import audio_store, content, voice, voice_engine
+from .. import audio_store, billing, content, voice, voice_engine
 from ..core import ApiError, connect, is_plus, require_user
 from .common import body, idem, ok
 
@@ -25,8 +25,12 @@ async def voice_overview(request: Request):
     """Everything the Voice & call screen needs in one round trip."""
     user = require_user(request)
     with connect() as conn:
+        # A call whose phone went away is settled before the page shows the
+        # balance, so the number on screen already includes it.
+        voice.reap_stale(conn, user)
+        voice.sweep_expired(conn, user)
         settings = voice.settings_row(conn, user["id"])
-        quota = voice.quota_payload(conn, user, is_plus(user))
+        quota = voice.quota_payload(conn, user)
         calls = voice.list_calls(conn, user, limit=10)
         voicemails = voice.list_voicemails(conn, user)
         notes = voice.list_notes(conn, user)
@@ -49,13 +53,16 @@ async def voice_overview(request: Request):
             "ring_timeout_seconds": voice.RING_TIMEOUT_SECONDS,
             "voicemail_max_seconds": voice.VOICEMAIL_MAX_SECONDS,
             "voicemail_per_month": voice.T3_PER_MONTH,
-            "soft_cap_seconds": voice.SOFT_CAP_SECONDS,
-            "minor_soft_cap_seconds": voice.MINOR_SOFT_CAP_SECONDS,
+            "call_cap_seconds": quota["call_cap_seconds"],
+            "call_cap_basis": quota["call_cap_basis"],
+            "minor_cap_seconds": int(billing.get("minor_cap_seconds")),
             "minor_quiet_hours": list(voice.MINOR_QUIET_HOURS),
-            "silence_forgiveness": voice.SILENCE_FORGIVENESS,
-            "bill_min_seconds": voice.BILL_MIN_SECONDS,
-            "pack_minutes": voice.PACK_MINUTES,
-            "pack_price_cents": voice.PACK_PRICE_CENTS,
+            "bill_min_seconds": int(billing.get("bill_min_seconds")),
+            "overdraft_seconds": int(billing.get("overdraft_seconds")),
+            "heartbeat_timeout_seconds": int(billing.get("heartbeat_timeout_seconds")),
+            "pack_minutes": int(billing.get("pack_minutes")),
+            "pack_price_cents": int(billing.get("pack_price_cents")),
+            "billing": "voiced_seconds",
         },
     })
 
@@ -73,13 +80,18 @@ async def patch_voice_settings(request: Request):
 async def get_quota(request: Request):
     user = require_user(request)
     with connect() as conn:
-        data = voice.quota_payload(conn, user, is_plus(user))
+        voice.reap_stale(conn, user)
+        data = voice.quota_payload(conn, user)
     return ok(request, data)
 
 
 @router.post("/voice/packs", status_code=201)
 async def buy_voice_pack(request: Request):
-    """6元 / 10 minutes. No auto-renew, and the client never pre-ticks it."""
+    """$1.99 / 30 minutes. No auto-renew, never expires, 7-day refund if untouched.
+
+    Purchasable once less than one full call is left (409 PACK_NOT_NEEDED
+    before that) — see billing.pack_gate for why not "only at zero".
+    """
     user = require_user(request)
     key = idem(request)
     with connect() as conn:
@@ -92,8 +104,64 @@ async def buy_voice_pack(request: Request):
         result = voice.buy_pack(conn, user)
         if key:
             idempotent_save(conn, user["id"], key, "POST /voice/packs", {}, 201, result)
-        quota = voice.quota_payload(conn, user, is_plus(user))
+        quota = voice.quota_payload(conn, user)
     return ok(request, {**result, "quota": quota}, "purchased", 201)
+
+
+@router.post("/voice/packs/{pack_id}/refund")
+async def refund_voice_pack(request: Request, pack_id: str):
+    """Within 7 days, untouched packs only. The minutes are void afterwards."""
+    user = require_user(request)
+    with connect() as conn:
+        result = billing.refund_pack(conn, user, pack_id)
+        quota = voice.quota_payload(conn, user)
+    return ok(request, {**result, "quota": quota})
+
+
+@router.get("/billing/plans")
+async def billing_plans(request: Request):
+    """Tiers, prices and the per-minute check, public so the store page and
+    the docs can be generated from what the code actually charges."""
+    table = billing.price_table()
+    snap = billing.snapshot()
+    return ok(request, {"tiers": snap["tiers"], "pack": {
+        "minutes": snap["pack_minutes"], "price_cents": snap["pack_price_cents"],
+        "refund_days": snap["pack_refund_days"]}, "price_check": table})
+
+
+def _admin(request: Request) -> None:
+    import os
+    token = os.environ.get("WITHYOU_ADMIN_TOKEN", "")
+    if not token or request.headers.get("x-admin-token") != token:
+        # 404, not 403: without a configured token the route does not exist.
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+
+
+@router.get("/admin/config")
+async def admin_config(request: Request):
+    _admin(request)
+    with connect() as conn:
+        return ok(request, {"effective": billing.snapshot(conn),
+                            "price_check": billing.price_table(conn)})
+
+
+@router.put("/admin/config/{key}")
+async def admin_set_config(request: Request, key: str):
+    """Change a price, an allowance or a switch without a release."""
+    _admin(request)
+    payload = await body(request)
+    with connect() as conn:
+        result = billing.set_override(conn, key, payload.get("value"))
+        check = billing.price_table(conn)
+    return ok(request, {**result, "price_check": check})
+
+
+@router.delete("/admin/config/{key}")
+async def admin_clear_config(request: Request, key: str):
+    _admin(request)
+    with connect() as conn:
+        billing.clear_override(conn, key)
+    return ok(request, {"key": key, "cleared": True})
 
 
 # -------------------------------------------------------------------- calls
@@ -110,14 +178,23 @@ async def start_call(request: Request):
         raise ApiError(403, "FORBIDDEN", "Incoming calls are started by the companion, not the client.")
     with connect() as conn:
         session = voice.create_session(conn, user, direction="outbound")
-        quota = voice.quota_payload(conn, user, is_plus(user))
+        quota = voice.quota_payload(conn, user)
         opener, used = voice._opener_for(
             conn, {"id": session["id"], "trigger_id": None}, user,
             voice._companion(conn, user))
+        # The opener is the companion's first spoken line. It belongs in the
+        # transcript, and it is part of what the server knows was said — the
+        # floor under the client's voiced report. Outbound calls used to skip
+        # this (only the inbound /answer path recorded it), so their
+        # transcripts started at the user's first reply.
+        voice._append_turn(conn, session["id"], "assistant", opener, 0, memory_ids=used)
         settings = voice.settings_row(conn, user["id"])
     return ok(request, {"session": session, "opener": opener, "memory_used": used,
                         "quota": quota,
-                        "soft_cap_seconds": voice.soft_cap_for(settings),
+                        "soft_cap_seconds": quota["call_cap_seconds"],
+                        "call_cap_seconds": quota["call_cap_seconds"],
+                        "call_cap_basis": quota["call_cap_basis"],
+                        "heartbeat_seconds": 10,
                         "minor_mode": settings["minor_mode"],
                         "ai_generated": True}, "ringing", 201)
 
@@ -145,6 +222,7 @@ async def fire_trigger(request: Request):
 async def list_calls(request: Request):
     user = require_user(request)
     with connect() as conn:
+        voice.reap_stale(conn, user)
         items = voice.list_calls(conn, user)
         voicemails = voice.list_voicemails(conn, user)
     return ok(request, {"items": items, "voicemails": voicemails})
@@ -168,11 +246,27 @@ async def answer_call(request: Request, session_id: str):
 
 @router.post("/calls/{session_id}/turns")
 async def say(request: Request, session_id: str):
-    """One turn of the live conversation. Text only — audio stays on device."""
+    """One turn of the live conversation: text, optionally a clip and the
+    client's running voiced time."""
     user = require_user(request)
     payload = await body(request)
     with connect() as conn:
         result = voice.say(conn, user, session_id, payload)
+    return ok(request, result)
+
+
+@router.post("/calls/{session_id}/heartbeat")
+async def call_heartbeat(request: Request, session_id: str):
+    """Every ~10 s from the call screen: proof of life plus voiced time.
+
+    Thirty seconds without one and the call is closed as a lost connection,
+    settled up to the last heartbeat. This is also where the server ends a
+    call that reached its cap or ran out of minutes.
+    """
+    user = require_user(request)
+    payload = await body(request)
+    with connect() as conn:
+        result = voice.heartbeat(conn, user, session_id, payload)
     return ok(request, result)
 
 
@@ -248,7 +342,7 @@ async def create_note(request: Request):
                 # The note itself is already stored; a rate limit or a safety
                 # block on the words must not undo the recording.
                 reply = None
-    return ok(request, {"note": note, "reply": reply}, "created", 201)
+    return ok(request, {"note": note, "reply": reply, "voice_minutes_used": 0}, "created", 201)
 
 
 @router.delete("/voice-notes/{note_id}")
@@ -341,7 +435,7 @@ async def create_note_blob(request: Request):
                 reply = result
             except ApiError:
                 reply = None
-    return ok(request, {"note": note, "reply": reply}, "created", 201)
+    return ok(request, {"note": note, "reply": reply, "voice_minutes_used": 0}, "created", 201)
 
 
 @router.post("/voice/transcribe")

@@ -345,13 +345,21 @@ def subscription_payload(user: dict[str, Any]) -> dict[str, Any]:
             expired = False
         if expired:
             status = "expired"
+    from . import billing
+    lim = billing.text_limit(user)
+    tier = billing.tier_of(user)
+    cfg = billing.tier_cfg(tier)
     return {
         "status": status,
         "plan_id": user.get("plan_id"),
+        "tier": tier,
         "entitlement_end_at": end,
         "renewal_enabled": bool(user.get("renewal_enabled")),
         "cancel_url": CANCEL_URL,
         "daily_reply_limit": daily_reply_limit(user),
+        "daily_reply_mode": lim["mode"],
+        "voice_minutes": int(cfg["voice_minutes"]),
+        "call_cap_minutes": int(cfg["call_cap_minutes"]),
         "trial_used": bool(user.get("trial_used")),
     }
 

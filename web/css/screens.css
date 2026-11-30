@@ -1093,3 +1093,37 @@
   color: var(--accent); border-radius: 999px; padding: 6px 12px;
   font-size: 12px; font-weight: 600;
 }
+
+/* --------------------------------------------------- billing v2.3 receipt */
+
+/* A pool that this tier does not have (free minutes on Plus, packs never
+   bought) stays on the list so the five rows always add up to the total,
+   but reads as empty rather than as an empty bar that looks used up. */
+.quota-row.empty .quota-label,
+.quota-row.empty .quota-value { opacity: .45; }
+
+/* The receipt on the ended call: total, with sound, silence, billed, then
+   where the billed seconds came from. Lines sum to "billed" by construction. */
+.call-receipt {
+  margin: 14px 20px 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255,255,255,.06);
+  border: 1px solid rgba(214,216,255,.14);
+  font-size: 13px;
+  text-align: start;
+}
+.receipt-row {
+  display: flex; justify-content: space-between; gap: 12px;
+  padding: 3px 0;
+  color: rgba(232,233,255,.86);
+}
+.receipt-row b { font-variant-numeric: tabular-nums; font-weight: 600; }
+.receipt-row.total {
+  margin-top: 4px; padding-top: 7px;
+  border-top: 1px solid rgba(214,216,255,.16);
+  color: #fff;
+}
+.receipt-row.source { padding-inline-start: 12px; font-size: 12px; opacity: .8; }
+.call-receipt .receipt-flag { color: rgba(232,233,255,.78); }
+.pack-row { align-items: center; }

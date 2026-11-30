@@ -633,13 +633,23 @@ async function requestDelete(password) {
 
 /* ------------------------------------------------------------------- plus */
 
+/** Only Plus monthly has a trial; every other plan says what it charges. */
+function buyLabel(productId) {
+  if (productId === 'withyou_plus_monthly') return t('plus.startTrial');
+  if (productId === 'withyou_plus_yearly') return t('plus.subscribeYearly');
+  if (productId === 'withyou_pro_yearly') return t('plus.subscribeProYearly');
+  return t('plus.subscribePro');
+}
+
 route('plus', async () => {
   const sub = await api.get('/subscription').catch(() => null);
   const products = (sub && sub.products) || [];
   const status = sub ? sub.status : 'none';
   const entitled = ['active', 'trial', 'grace'].includes(status);
-  const monthly = products.find((p) => p.period === 'month');
-  const yearly = products.find((p) => p.period === 'year');
+  const monthly = products.find((p) => p.id === 'withyou_plus_monthly');
+  const yearly = products.find((p) => p.id === 'withyou_plus_yearly');
+  const proMonthly = products.find((p) => p.id === 'withyou_pro_monthly');
+  const proYearly = products.find((p) => p.id === 'withyou_pro_yearly');
 
   return html`
   <div class="screen">
@@ -693,6 +703,29 @@ route('plus', async () => {
                 <span class="price">$${yearly.price}<small>${t('plus.perYear')}</small></span>
               </div>
             </button>` : ''}
+          <p class="tiny" id="plus-tier-line">${t('plus.tierPlusLine')}</p>
+          ${proMonthly ? html`
+            <div class="eyebrow mt-16">${t('plus.tierPro')}</div>
+            <button class="plan-card" type="button" data-plan="${proMonthly.id}" aria-pressed="false" id="plan-pro-monthly">
+              <div class="row between">
+                <div>
+                  <b style="font-size:14px">${tf('plus.planProMonthly', proMonthly.title)}</b>
+                  <p class="card-desc">${t('plus.billedMonthly')}</p>
+                </div>
+                <span class="price">$${proMonthly.price}<small>${t('plus.perMonth')}</small></span>
+              </div>
+            </button>` : ''}
+          ${proYearly ? html`
+            <button class="plan-card" type="button" data-plan="${proYearly.id}" aria-pressed="false" id="plan-pro-yearly">
+              <div class="row between">
+                <div>
+                  <b style="font-size:14px">${tf('plus.planProYearly', proYearly.title)}</b>
+                  <p class="card-desc">${t('plus.billedYearly')}</p>
+                </div>
+                <span class="price">$${proYearly.price}<small>${t('plus.perYear')}</small></span>
+              </div>
+            </button>` : ''}
+          ${proMonthly ? html`<p class="tiny" id="pro-tier-line">${t('plus.tierProLine')}</p>` : ''}
         </div>
         <div class="field-error mt-12" id="plus-error" role="alert" hidden></div>
         <button class="btn accent block lg mt-16" id="plus-buy">${t('plus.startTrial')}</button>
@@ -716,7 +749,7 @@ route('plus', async () => {
           x.setAttribute('aria-pressed', String(x === b));
         });
         const buy = root.querySelector('#plus-buy');
-        if (buy) buy.textContent = chosen === 'withyou_plus_yearly' ? t('plus.subscribeYearly') : t('plus.startTrial');
+        if (buy) buy.textContent = buyLabel(chosen);
       });
     });
 
@@ -758,7 +791,7 @@ route('plus', async () => {
           error.hidden = false;
         } finally {
           buy.disabled = false;
-          buy.textContent = t('plus.startTrial');
+          buy.textContent = buyLabel(chosen);
         }
       });
     }

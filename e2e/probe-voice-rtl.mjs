@@ -81,8 +81,9 @@ async function dial() {
   await page.click('#voice-start');
   await page.waitForSelector('.call-screen', { timeout: 15000 });
   await page.waitForFunction(() => {
-    const el = document.querySelector('#call-elapsed');
-    return el && el.textContent !== '0:00';
+    // Connected = the server answered. The clock shows *voiced* time now and
+    // stays at 0:00 through silence, so it is no longer a connection signal.
+    return !!document.querySelector('#call-screen[data-status=\"active\"]');
   }, { timeout: 20000 }).catch(() => null);
   await page.waitForTimeout(400);
   await quiet();
@@ -151,8 +152,9 @@ await page.waitForSelector('.voice-quota', { timeout: 15000 });
 await page.click('#voice-start');
 await page.waitForSelector('.call-screen', { timeout: 15000 });
 await page.waitForFunction(() => {
-  const el = document.querySelector('#call-elapsed');
-  return el && el.textContent !== '0:00';
+  // Connected = the server answered. The clock shows *voiced* time now and
+    // stays at 0:00 through silence, so it is no longer a connection signal.
+    return !!document.querySelector('#call-screen[data-status=\"active\"]');
 }, { timeout: 20000 }).catch(() => null);
 const again = await page.evaluate(() => ({
   cta: !!document.querySelector('#call-detail-cta'),

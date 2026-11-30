@@ -25,8 +25,8 @@ IS_TEST = bool(os.environ.get("WITHYOU_TEST"))
 SEED_DEMO = os.environ.get("WITHYOU_SEED", "1") == "1"
 AI_MODE = os.environ.get("WITHYOU_AI_MODE", "mock")
 
-FREE_DAILY_REPLIES = int(os.environ.get("WITHYOU_FREE_REPLIES", "50"))
-PLUS_DAILY_REPLIES = int(os.environ.get("WITHYOU_PLUS_REPLIES", "300"))
+# Daily reply numbers moved to billing.DEFAULTS["tiers"] in v2.3 (free: hard 50;
+# Plus/Pro: soft 300/600), where they can be overridden at runtime.
 TOKEN_TTL_DAYS = 30
 MESSAGE_LIMIT = 4000
 MAX_MEMORY_CANDIDATES = 3
@@ -302,6 +302,10 @@ CREATE TABLE IF NOT EXISTS voice_settings (
 );
 
 -- Monthly voice quota. Rows are per local month bucket (YYYY-MM).
+-- v2.3: five pools — gift, free (free tier only), carry (last month's unused
+-- plan minutes, ≤50%), plan, and packs (in voice_packs). `plan_seconds_total`
+-- is a snapshot of the tier's allowance, which is what next month's carry-over
+-- is computed from.
 CREATE TABLE IF NOT EXISTS voice_quota (
   user_id TEXT NOT NULL,
   month TEXT NOT NULL,
@@ -310,16 +314,42 @@ CREATE TABLE IF NOT EXISTS voice_quota (
   pack_seconds_used INTEGER NOT NULL DEFAULT 0,
   gift_seconds INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
+  gift_seconds_used INTEGER NOT NULL DEFAULT 0,
+  carry_seconds INTEGER NOT NULL DEFAULT 0,
+  carry_seconds_used INTEGER NOT NULL DEFAULT 0,
+  carry_from TEXT,
+  plan_seconds_total INTEGER NOT NULL DEFAULT 0,
+  tier TEXT NOT NULL DEFAULT 'free',
   PRIMARY KEY (user_id, month)
 );
 
--- Purchased minute packs (6元 / 10 min). Never auto-renewed.
+-- Purchased minute packs ($1.99 / 30 min). Never auto-renewed, never expire,
+-- refundable for 7 days while untouched.
 CREATE TABLE IF NOT EXISTS voice_packs (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
   minutes INTEGER NOT NULL,
   seconds_left INTEGER NOT NULL,
   price_cents INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  refunded_at TEXT
+);
+
+-- Remote switches and price overrides. A row here beats the default in
+-- billing.DEFAULTS, so a price or a degradation can be rolled back without a
+-- release.
+CREATE TABLE IF NOT EXISTS config_overrides (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- Raw facts behind the billing metrics (exhaustion, packs, carry, soft cap).
+CREATE TABLE IF NOT EXISTS billing_events (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  data TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL
 );
 
@@ -338,12 +368,29 @@ CREATE TABLE IF NOT EXISTS call_sessions (
   silence_seconds INTEGER NOT NULL DEFAULT 0,
   quota_source TEXT,                  -- gift | plan | pack | free | none
   billing_detail TEXT NOT NULL DEFAULT '[]',
-  end_reason TEXT,                    -- user_ended | ai_ended | quota | error | soft_cap | no_answer
+  end_reason TEXT,                    -- user_ended | ai_ended | quota | error | soft_cap | minor_cap | connection_lost | no_answer
   unfinished_thread TEXT,
   safety_level TEXT,
   transcript TEXT NOT NULL DEFAULT '[]',
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  -- v2.3 billing. T is measured on the server from `billing_started_at`
+  -- (the first utterance, not the dial); `voiced_ms` is the client's report,
+  -- clamped to T as it arrives; `receipt` is the frozen result of end_call,
+  -- returned unchanged on a repeated end so a retry can never bill twice.
+  billing_started_at TEXT,
+  last_seen_at TEXT,
+  voiced_ms INTEGER NOT NULL DEFAULT 0,
+  voiced_seconds INTEGER NOT NULL DEFAULT 0,
+  failed_turns INTEGER NOT NULL DEFAULT 0,
+  tier TEXT,
+  cap_seconds INTEGER NOT NULL DEFAULT 0,
+  cap_basis TEXT NOT NULL DEFAULT 'voiced',
+  receipt TEXT
 );
+
+-- (The one-live-call unique index is created in _migrate, after any leftover
+-- duplicates from earlier builds have been closed — creating it here would
+-- make an upgraded database refuse to start.)
 
 CREATE TABLE IF NOT EXISTS call_turns (
   id TEXT PRIMARY KEY,
@@ -436,6 +483,9 @@ def init_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
         _migrate(conn)
+        # The migration's UPDATE opens an implicit transaction, and SQLite
+        # refuses to change the journal mode inside one.
+        conn.commit()
         conn.execute("PRAGMA journal_mode = WAL")
 
 
@@ -450,6 +500,8 @@ _MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("duration_ms", "INTEGER NOT NULL DEFAULT 0"),
         ("interrupted", "INTEGER NOT NULL DEFAULT 0"),
         ("memory_ids", "TEXT NOT NULL DEFAULT '[]'"),
+        # v2.3: a turn whose reply failed is not billed.
+        ("failed", "INTEGER NOT NULL DEFAULT 0"),
     ],
     "voice_notes": [
         ("audio_key", "TEXT"),
@@ -457,6 +509,34 @@ _MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("peaks", "TEXT NOT NULL DEFAULT '[]'"),
     ],
     "voicemails": [("audio_key", "TEXT")],
+    # v2.3 billing
+    "voice_quota": [
+        ("gift_seconds_used", "INTEGER NOT NULL DEFAULT 0"),
+        ("carry_seconds", "INTEGER NOT NULL DEFAULT 0"),
+        ("carry_seconds_used", "INTEGER NOT NULL DEFAULT 0"),
+        ("carry_from", "TEXT"),
+        ("plan_seconds_total", "INTEGER NOT NULL DEFAULT 0"),
+        ("tier", "TEXT NOT NULL DEFAULT 'free'"),
+    ],
+    "voice_packs": [("refunded_at", "TEXT")],
+    "call_sessions": [
+        ("billing_started_at", "TEXT"),
+        ("last_seen_at", "TEXT"),
+        ("voiced_ms", "INTEGER NOT NULL DEFAULT 0"),
+        ("voiced_seconds", "INTEGER NOT NULL DEFAULT 0"),
+        ("failed_turns", "INTEGER NOT NULL DEFAULT 0"),
+        ("tier", "TEXT"),
+        ("cap_seconds", "INTEGER NOT NULL DEFAULT 0"),
+        ("cap_basis", "TEXT NOT NULL DEFAULT 'voiced'"),
+        ("receipt", "TEXT"),
+    ],
+    "usage_daily": [
+        # Replies served by the light model after the soft cap, and when the
+        # one-a-day notice about it was shown.
+        ("light_replies", "INTEGER NOT NULL DEFAULT 0"),
+        ("soft_notice_at", "TEXT"),
+    ],
+    "messages": [("model_tier", "TEXT")],
 }
 
 
@@ -466,6 +546,23 @@ def _migrate(conn: sqlite3.Connection) -> None:
         for name, decl in columns:
             if name not in existing:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+
+    # One live call per user. Earlier builds never enforced it, so an upgraded
+    # database can hold several "active" rows for one user; close all but the
+    # newest before the index goes on, or the index creation would fail and
+    # the server would not start.
+    conn.execute(
+        "UPDATE call_sessions SET status='failed', end_reason='superseded'"
+        " WHERE status IN ('ringing','active') AND id NOT IN ("
+        "   SELECT id FROM call_sessions c WHERE status IN ('ringing','active')"
+        "   AND created_at = (SELECT MAX(created_at) FROM call_sessions d"
+        "                     WHERE d.user_id=c.user_id AND d.status IN ('ringing','active'))"
+        "   GROUP BY user_id)"
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_one_live_call"
+        " ON call_sessions(user_id) WHERE status IN ('ringing','active')"
+    )
 
 
 def row_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -637,11 +734,18 @@ def entitlement_live(user: dict[str, Any]) -> bool:
 
 
 def is_plus(user: dict[str, Any]) -> bool:
+    """Any paid tier (Plus or Pro). Tier-specific numbers come from billing."""
     return entitlement_live(user)
 
 
 def daily_reply_limit(user: dict[str, Any]) -> int:
-    return PLUS_DAILY_REPLIES if is_plus(user) else FREE_DAILY_REPLIES
+    """Replies per local day for this tier.
+
+    On free this is a hard limit. On Plus and Pro it is the *soft* cap: past
+    it, replies continue on a lighter model (see billing.reply_profile).
+    """
+    from . import billing
+    return int(billing.text_limit(user)["limit"])
 
 
 def ensure_memory_settings(conn: sqlite3.Connection, user_id: str) -> dict[str, Any]:

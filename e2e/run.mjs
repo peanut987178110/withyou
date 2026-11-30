@@ -617,6 +617,43 @@ try {
   log(voicePick.rows >= 2 && voicePick.saved === voicePick.wanted,
     'picking a voice saves it to the account', voicePick);
 
+  /* ---- v2.3 quota page: five pools that add up to the headline ---------- */
+  const pools = await page.evaluate(async () => {
+    const rows = [...document.querySelectorAll('#quota-sources .quota-row')]
+      .map((r) => r.getAttribute('data-source'));
+    const q = await fetch('/api/v1/voice/quota', {
+      headers: { Authorization: 'Bearer ' + localStorage.getItem('wy_token') },
+    }).then((r) => r.json());
+    const sum = (q.data.sources || []).reduce((a, s) => a + s.left, 0);
+    return {
+      rows, sum, left: q.data.seconds_left,
+      notesFree: !!document.querySelector('#voice-notes-free'),
+      buy: (document.querySelector('#voice-buy') || {}).textContent || '',
+    };
+  });
+  log(pools.rows.join(',') === 'gift,free,carry,plan,pack' && pools.sum === pools.left,
+    'the quota page lists the five pools in spending order and they sum to the total', pools);
+  log(pools.notesFree && /\$1\.99/.test(pools.buy),
+    'the page says voice notes are free of minutes and prices the pack in dollars', pools);
+
+  // Pro is sold: the store lists it, and the plan page offers it to anyone
+  // not already subscribed.
+  await goto(page, 'plus', '.plus-hero');
+  const proOffer = await page.evaluate(async () => {
+    const sub = await fetch('/api/v1/subscription', {
+      headers: { Authorization: 'Bearer ' + localStorage.getItem('wy_token') },
+    }).then((r) => r.json());
+    const ids = (sub.data.products || []).map((p) => p.id);
+    return {
+      listed: ids.includes('withyou_pro_monthly') && ids.includes('withyou_pro_yearly'),
+      entitled: ['active', 'trial', 'grace'].includes(sub.data.status),
+      card: !!document.querySelector('#plan-pro-monthly'),
+    };
+  });
+  log(proOffer.listed && (proOffer.entitled || proOffer.card),
+    'Plus Pro is listed and offered on the plan page', proOffer);
+  await goto(page, 'voice', '.voice-quota');
+
   /* ---- T4: a real recording, from the microphone to the bubble -------- */
   // The old build's note was a duration plus a typed guess; this exercises the
   // whole path — capture, upload as bytes, stored peaks, playback endpoint.
@@ -761,6 +798,28 @@ try {
     'ending the call settles into an ended state with a receipt', {
       ended: (ended || '').replace(/\s+/g, ' ').slice(0, 80),
     });
+  // v2.3 receipt: total, with sound, silence, billed — and the source lines
+  // under "billed" add up to it. Read the server's receipt for the same call
+  // so the screen is checked against the numbers, not against itself.
+  const receiptCheck = await page.evaluate(async () => {
+    const block = document.querySelector('#call-receipt');
+    if (!block) return { block: false };
+    const rows = [...block.querySelectorAll('.receipt-row')].map((r) => r.textContent.replace(/\s+/g, ' ').trim());
+    const list = await fetch('/api/v1/calls', {
+      headers: { Authorization: 'Bearer ' + localStorage.getItem('wy_token') },
+    }).then((r) => r.json());
+    const latest = (list.data.items || [])[0] || {};
+    const r = latest.receipt || {};
+    const sum = (r.breakdown || []).reduce((a, d) => a + d.seconds, 0);
+    return {
+      block: true, rows: rows.length,
+      billed: r.billed_seconds, sum, silence: r.silence_seconds,
+      total: r.total_seconds, voiced: r.voiced_seconds,
+    };
+  });
+  log(receiptCheck.block && receiptCheck.rows >= 4 && receiptCheck.sum === receiptCheck.billed
+      && receiptCheck.total === receiptCheck.voiced + receiptCheck.silence,
+    'the receipt shows total, sound, silence and billed, and its lines add up', receiptCheck);
   await shot(page, '26-call-ended');
 
   const detailBtn = await page.$('#call-detail-cta');
@@ -784,8 +843,9 @@ try {
   await page.click('#space-call');
   await page.waitForSelector('.call-screen', { timeout: 10000 });
   await page.waitForFunction(() => {
-    const el = document.querySelector('#call-elapsed');
-    return el && el.textContent !== '0:00';
+    // Connected = the server answered. The clock shows *voiced* time now and
+    // stays at 0:00 through silence, so it is no longer a connection signal.
+    return !!document.querySelector('#call-screen[data-status=\"active\"]');
   }, { timeout: 20000 }).catch(() => {});
   const secondCall = await page.evaluate(() => ({
     cta: !!document.querySelector('#call-detail-cta'),

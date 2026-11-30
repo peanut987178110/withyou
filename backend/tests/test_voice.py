@@ -10,7 +10,7 @@ import uuid
 
 import pytest
 
-from conftest import make_companion, register, send, wait_message
+from conftest import talk, make_companion, register, send, wait_message
 
 
 def headers_for(client, *, verify=True):
@@ -44,10 +44,9 @@ def test_t4_voice_note_is_stored_and_listed(client):
 def test_t4_voice_note_is_unlimited_on_free(client):
     """R-4.5: unlimited T4 even with no minutes left."""
     user = headers_for(client)
-    # Burn the free month quota with a long call.
-    call = client.post("/api/v1/calls", headers=user["headers"], json={}).json()["data"]["session"]
-    client.post(f"/api/v1/calls/{call['id']}/end", headers=user["headers"],
-                json={"duration_seconds": 9999})
+    # Burn the free month (15 min) with two calls: one call is capped at 10.
+    talk(client, user, 600)
+    talk(client, user, 600)
     assert client.get("/api/v1/voice/quota", headers=user["headers"]).json()["data"]["seconds_left"] == 0
     res = client.post("/api/v1/voice-notes", headers=user["headers"], json={
         "conversation_id": user["comp"]["conversation_id"], "duration_ms": 2000,
@@ -231,14 +230,10 @@ def test_r41_ai_calling_locked_until_a_long_call_happens(client):
     user = headers_for(client)
     _age_account(4)(user)          # clear the 72h half of the gate
     assert overview(client, user)["authorization"]["ai_may_call"] is False
-    call = client.post("/api/v1/calls", headers=user["headers"], json={}).json()["data"]["session"]
-    client.post(f"/api/v1/calls/{call['id']}/end", headers=user["headers"],
-                json={"duration_seconds": 30})
+    talk(client, user, 30)
     # 30s is not enough: needs > 60s.
     assert overview(client, user)["authorization"]["ai_may_call"] is False
-    call = client.post("/api/v1/calls", headers=user["headers"], json={}).json()["data"]["session"]
-    client.post(f"/api/v1/calls/{call['id']}/end", headers=user["headers"],
-                json={"duration_seconds": 95})
+    talk(client, user, 95)
     assert overview(client, user)["authorization"]["ai_may_call"] is True
 
 
@@ -246,9 +241,7 @@ def test_r41_ai_calling_needs_a_72_hour_old_account(client):
     """Both halves of R-4.1 matter: a brand-new account cannot be called even
     after a long call."""
     user = headers_for(client)
-    call = client.post("/api/v1/calls", headers=user["headers"], json={}).json()["data"]["session"]
-    client.post(f"/api/v1/calls/{call['id']}/end", headers=user["headers"],
-                json={"duration_seconds": 300})
+    talk(client, user, 300)
     assert overview(client, user)["authorization"]["ai_may_call"] is False
 
 
@@ -280,9 +273,7 @@ def test_r41_disabled_calls_block_outbound(client):
 # ------------------------------------------------------------ R-4.2 triggers
 
 def _unlock(client, user):
-    call = client.post("/api/v1/calls", headers=user["headers"], json={}).json()["data"]["session"]
-    client.post(f"/api/v1/calls/{call['id']}/end", headers=user["headers"],
-                json={"duration_seconds": 90})
+    talk(client, user, 90)
 
 
 def _age_account(days: int):
@@ -469,16 +460,10 @@ def test_r44_action_stage_directions_are_stripped(client):
 
 def test_r44_live_turn_is_stored_and_billed(client):
     user = headers_for(client)
-    call = client.post("/api/v1/calls", headers=user["headers"], json={}).json()["data"]["session"]
-    res = client.post(f"/api/v1/calls/{call['id']}/turns", headers=user["headers"],
-                      json={"text": "I'm tired.", "at_ms": 4000, "elapsed_seconds": 60})
-    assert res.status_code == 200, res.text
-    body = res.json()["data"]
-    assert body["reply"]
-    ended = client.post(f"/api/v1/calls/{call['id']}/end", headers=user["headers"],
-                        json={"duration_seconds": 60}).json()["data"]
+    ended = talk(client, user, 60, turns=["I'm tired."])
     transcript = [t for t in ended["session"]["transcript"] if t["role"] == "user"]
     assert transcript and transcript[0]["content"] == "I'm tired."
+    assert ended["session"]["billed_seconds"] == 60
 
 
 def test_r44_silence_ladder_escalates(client):
@@ -491,80 +476,77 @@ def test_r44_silence_ladder_escalates(client):
     assert first != later
 
 
-def test_r44_soft_cap_is_surfaced_not_enforced(client):
+def test_r44_call_cap_is_per_tier_and_counted_on_voiced_time(client):
+    """Free tier: one call is capped at 10 voiced minutes. Voiced, not wall
+    clock — the cap is in the same unit the call screen shows."""
     user = headers_for(client)
     data = client.post("/api/v1/calls", headers=user["headers"], json={}).json()["data"]
-    assert data["soft_cap_seconds"] == 600
+    assert data["call_cap_seconds"] == 600
+    assert data["call_cap_basis"] == "voiced"
     assert data["ai_generated"] is True
 
 
 def test_r44_ending_keeps_an_unfinished_thread(client):
     user = headers_for(client)
-    call = client.post("/api/v1/calls", headers=user["headers"], json={}).json()["data"]["session"]
-    client.post(f"/api/v1/calls/{call['id']}/turns", headers=user["headers"],
-                json={"text": "I still have to call my sister.", "at_ms": 1000})
-    ended = client.post(f"/api/v1/calls/{call['id']}/end", headers=user["headers"],
-                        json={"duration_seconds": 90}).json()["data"]
+    ended = talk(client, user, 90, turns=["I still have to call my sister."])
     assert ended["session"]["unfinished_thread"]
     assert ended["voice_note"] and ended["voice_note"]["transcript"]
 
 
 # ----------------------------------------------------------- R-4.5 billing
 
-def test_r45_silence_up_to_40_percent_is_not_billed(client):
+def test_r45_silence_is_never_billed(client):
+    """v2.3: billed on voiced seconds. 100 s with 40 s of silence bills 60."""
     user = headers_for(client)
-    call = client.post("/api/v1/calls", headers=user["headers"], json={}).json()["data"]["session"]
-    ended = client.post(f"/api/v1/calls/{call['id']}/end", headers=user["headers"],
-                        json={"duration_seconds": 100, "silence_seconds": 40}).json()["data"]
+    ended = talk(client, user, 100, voiced=60)
     assert ended["session"]["billed_seconds"] == 60
+    assert ended["session"]["silence_seconds"] == 40
 
 
 def test_r45_billing_breakdown_is_per_source(client):
     user = headers_for(client)
-    call = client.post("/api/v1/calls", headers=user["headers"], json={}).json()["data"]["session"]
-    ended = client.post(f"/api/v1/calls/{call['id']}/end", headers=user["headers"],
-                        json={"duration_seconds": 120}).json()["data"]
+    ended = talk(client, user, 120)
     detail = ended["session"]["billing_detail"]
-    assert detail and detail[0]["source"] in ("gift", "free", "plan", "pack")
+    assert detail and detail[0]["source"] in ("gift", "free", "carry", "plan", "pack")
     assert sum(d["seconds"] for d in detail) == ended["session"]["billed_seconds"]
 
 
 def test_r45_ten_second_minimum(client):
     user = headers_for(client)
-    call = client.post("/api/v1/calls", headers=user["headers"], json={}).json()["data"]["session"]
-    ended = client.post(f"/api/v1/calls/{call['id']}/end", headers=user["headers"],
-                        json={"duration_seconds": 4}).json()["data"]
+    ended = talk(client, user, 4)
     assert ended["session"]["billed_seconds"] == 4  # never bills more than the call lasted
 
 
 def test_r45_quota_exhaustion_is_a_402_not_a_hard_cutoff(client):
     user = headers_for(client)
-    # Free tier is 3 minutes a month; one 200s call spends all of it.
-    call = client.post("/api/v1/calls", headers=user["headers"], json={}).json()["data"]["session"]
-    client.post(f"/api/v1/calls/{call['id']}/end", headers=user["headers"],
-                json={"duration_seconds": 200})
+    # Free tier is 15 minutes a month; two capped calls spend all of it.
+    talk(client, user, 600)
+    talk(client, user, 600)
     res = client.post("/api/v1/calls", headers=user["headers"], json={})
     assert res.status_code == 402
     assert res.json()["code"] == "QUOTA_EXHAUSTED"
 
 
 def test_r45_pack_purchase_adds_minutes_without_auto_renew(client):
+    """$1.99 for 30 minutes, never renews. Opens once less than a call is left."""
     user = headers_for(client)
+    talk(client, user, 600)          # 15 − 10 = 5 minutes left < one 10-minute call
     res = client.post("/api/v1/voice/packs", headers={
         **user["headers"], "Idempotency-Key": uuid.uuid4().hex}, json={})
     assert res.status_code == 201, res.text
     data = res.json()["data"]
-    assert data["minutes"] == 10 and data["auto_renew"] is False
-    assert data["quota"]["pack_seconds_left"] == 600
+    assert data["minutes"] == 30 and data["auto_renew"] is False
+    assert data["price_cents"] == 199
+    assert data["quota"]["pack_seconds_left"] == 1800
 
 
 def test_r45_warning_fires_near_exhaustion(client):
     user = headers_for(client)
     call = client.post("/api/v1/calls", headers=user["headers"], json={}).json()["data"]["session"]
     client.post(f"/api/v1/calls/{call['id']}/turns", headers=user["headers"],
-                json={"text": "hi", "elapsed_seconds": 165})
+                json={"text": "hi"})
     warn = client.get(f"/api/v1/calls/{call['id']}/warning", headers=user["headers"]).json()["data"]
-    assert warn["hard_cutoff"] is False
+    assert warn["hard_cutoff"] is False     # adults wind down; only minors are cut
     assert warn["seconds_left"] >= 0
 
 
@@ -572,26 +554,21 @@ def test_r45_warning_fires_near_exhaustion(client):
 
 def test_r47_detail_has_duration_deducted_and_remaining(client):
     user = headers_for(client)
-    call = client.post("/api/v1/calls", headers=user["headers"], json={}).json()["data"]["session"]
-    client.post(f"/api/v1/calls/{call['id']}/end", headers=user["headers"],
-                json={"duration_seconds": 45})
-    detail = client.get(f"/api/v1/calls/{call['id']}", headers=user["headers"]).json()["data"]
-    for key in ("duration_seconds", "billed_seconds", "billing_detail", "quota",
-                "recording_days_kept", "transcript_archived"):
+    sid = talk(client, user, 45)["session_id"]
+    detail = client.get(f"/api/v1/calls/{sid}", headers=user["headers"]).json()["data"]
+    for key in ("duration_seconds", "voiced_seconds", "silence_seconds", "billed_seconds",
+                "billing_detail", "receipt", "quota", "recording_days_kept",
+                "transcript_archived"):
         assert key in detail
     assert detail["recording_days_kept"] == 7
 
 
 def test_r48_transcript_can_be_deleted(client):
     user = headers_for(client)
-    call = client.post("/api/v1/calls", headers=user["headers"], json={}).json()["data"]["session"]
-    client.post(f"/api/v1/calls/{call['id']}/turns", headers=user["headers"],
-                json={"text": "something private"})
-    client.post(f"/api/v1/calls/{call['id']}/end", headers=user["headers"],
-                json={"duration_seconds": 30})
-    res = client.delete(f"/api/v1/calls/{call['id']}/transcript", headers=user["headers"])
+    sid = talk(client, user, 30, turns=["something private"])["session_id"]
+    res = client.delete(f"/api/v1/calls/{sid}/transcript", headers=user["headers"])
     assert res.status_code == 200
-    detail = client.get(f"/api/v1/calls/{call['id']}", headers=user["headers"]).json()["data"]
+    detail = client.get(f"/api/v1/calls/{sid}", headers=user["headers"]).json()["data"]
     assert detail["transcript"] == []
 
 
@@ -635,19 +612,36 @@ def test_r48_minor_mode_blocks_late_night_calls(client, clock):
 
 
 def test_r48_minor_mode_caps_the_call_at_five_minutes(client, clock):
-    """R-4.8: five minutes, not the usual ten, and the cap is stored."""
+    """R-4.8: five minutes of wall-clock time, enforced by the server.
+
+    The heartbeat past the five-minute mark ends the call itself; the client
+    does not get to keep a minor on the line by not hanging up.
+    """
+    from datetime import datetime, timedelta
+    from app import voice
+
     user = headers_for(client)
     _age_account(5)(user)
     clock(NOON)
     client.patch("/api/v1/voice/settings", headers=user["headers"], json={"minor_mode": True})
     started = client.post("/api/v1/calls", headers=user["headers"], json={}).json()["data"]
-    assert started["soft_cap_seconds"] == 300
-
-    call = started["session"]
-    ended = client.post(f"/api/v1/calls/{call['id']}/end", headers=user["headers"],
-                        json={"duration_seconds": 900, "silence_seconds": 0}).json()["data"]
-    assert ended["session"]["duration_seconds"] == 300
-    assert ended["session"]["end_reason"] == "soft_cap"
+    assert started["call_cap_seconds"] == 300
+    assert started["call_cap_basis"] == "wall"
+    sid = started["session"]["id"]
+    client.post(f"/api/v1/calls/{sid}/heartbeat", headers=user["headers"],
+                json={"audio_started": True})
+    noon = datetime.fromisoformat(NOON)
+    for t in range(20, 300, 20):          # heartbeats keep the line alive
+        voice.set_clock(lambda t=t: noon + timedelta(seconds=t))
+        hb = client.post(f"/api/v1/calls/{sid}/heartbeat", headers=user["headers"],
+                         json={"voiced_ms": t * 1000}).json()["data"]
+        assert hb["ended"] is False
+    voice.set_clock(lambda: noon + timedelta(seconds=301))
+    hb = client.post(f"/api/v1/calls/{sid}/heartbeat", headers=user["headers"],
+                     json={"voiced_ms": 301000}).json()["data"]
+    assert hb["ended"] is True
+    assert hb["end_reason"] == "minor_cap"
+    assert hb["session"]["duration_seconds"] == 300
 
 
 def test_settings_version_conflict_returns_409(client):
