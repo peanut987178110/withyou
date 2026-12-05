@@ -42,12 +42,15 @@ async def patch_settings(request: Request):
         current = services.memory_settings(conn, user["id"])
         extraction = payload.get("extraction_enabled", current["extraction_enabled"])
         retrieval = payload.get("retrieval_enabled", current["retrieval_enabled"])
+        mode = str(payload.get("confirm_mode", current["confirm_mode"]) or "auto").lower()
+        if mode not in ("auto", "ask"):
+            raise ApiError(400, "VALIDATION_ERROR", "confirm_mode must be auto or ask.")
         if "version" in payload and int(payload["version"]) != current["version"]:
             raise ApiError(409, "CONFLICT", "Settings changed elsewhere. Reload and try again.")
         conn.execute(
-            "UPDATE memory_settings SET extraction_enabled=?, retrieval_enabled=?, version=version+1"
-            " WHERE user_id=?",
-            (1 if extraction else 0, 1 if retrieval else 0, user["id"]),
+            "UPDATE memory_settings SET extraction_enabled=?, retrieval_enabled=?,"
+            " confirm_mode=?, version=version+1 WHERE user_id=?",
+            (1 if extraction else 0, 1 if retrieval else 0, mode, user["id"]),
         )
         fresh = services.memory_settings(conn, user["id"])
     return ok(request, fresh)

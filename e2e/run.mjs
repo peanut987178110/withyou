@@ -421,26 +421,58 @@ try {
   log(/^(UA){3}$/.test(tail), 'back-to-back messages interleave — each question keeps its own reply', { tail });
   await shot(page, '07b-chat-interleaved');
 
-  /* memory proposal should have appeared */
-  const proposals = await page.$$('#chat-body .proposal-card');
-  log(proposals.length > 0, 'memory proposal surfaced in chat', { count: proposals.length });
-  if (proposals.length) {
-    const cardSel = '#chat-body .proposal-card';
-    await page.click(`${cardSel} [data-pact="confirm"]`);
-    await settle(page, 900);
-    const hostText = await page.textContent('#chat-body');
-    log(/saved|remembered|已保存|记住了/i.test(hostText) || (await page.$(`${cardSel}.done`)) !== null,
-      'confirming a proposal marks it confirmed in place', {
-        hostText: hostText.replace(/\s+/g, ' ').slice(0, 80),
-      });
-    const remembered = await page.evaluate(async () => {
-      const r = await fetch('/api/v1/memories', {
-        headers: { Authorization: 'Bearer ' + localStorage.getItem('wy_token') },
-      });
-      return (await r.json()).data.items.length;
+  /* memory v2.4: ordinary facts save themselves, with an undo right there */
+  const chipSel = '#chat-body .memory-chip';
+  const chipText = (await page.textContent(chipSel).catch(() => '')) || '';
+  log(/Remembered|记住了/i.test(chipText), 'auto-saved memory shows an inline chip', {
+    chipText: chipText.replace(/\s+/g, ' ').slice(0, 60),
+  });
+  const memoryCount = () => page.evaluate(async () => {
+    const r = await fetch('/api/v1/memories', {
+      headers: { Authorization: 'Bearer ' + localStorage.getItem('wy_token') },
     });
-    log(remembered > 0, 'confirmed memory is stored', { remembered });
+    return (await r.json()).data.items.length;
+  });
+  const storedAfterSave = await memoryCount();
+  log(storedAfterSave > 0, 'auto-saved memory is stored without a confirmation step',
+    { storedAfterSave });
+  let storedAfterUndo = storedAfterSave;
+  if (await page.$(chipSel)) {
+    await page.click(`${chipSel} [data-undo]`);
+    await settle(page, 900);
+    const undoneText = (await page.textContent(chipSel).catch(() => '')) || '';
+    log(/forgotten|won.t|已忘掉|忘掉/i.test(undoneText),
+      'undo marks the chip as forgotten', { undoneText });
+    storedAfterUndo = await memoryCount();
+    log(storedAfterUndo === storedAfterSave - 1, 'undo removes the memory',
+      { storedAfterSave, storedAfterUndo });
   }
+
+  /* ask-first: the same fact now waits for a yes */
+  await goto(page, 'memory', '[data-switch="confirm_mode"]');
+  const askBefore = await page.getAttribute('[data-switch="confirm_mode"]', 'aria-checked');
+  await page.click('[data-switch="confirm_mode"]');
+  await settle(page, 700);
+  const askAfter = await page.getAttribute('[data-switch="confirm_mode"]', 'aria-checked');
+  log(askBefore === 'false' && askAfter === 'true', 'ask-first switch turns on',
+    { askBefore, askAfter });
+  await goto(page, 'chat', '#composer');
+  await sendMessage(page, 'I love making pour-over coffee.');
+  const proposalVisible = await page.waitForSelector('#chat-body .proposal-card', { timeout: 15000 })
+    .then(() => true).catch(() => false);
+  log(proposalVisible, 'ask-first holds a new fact as a proposal');
+  if (proposalVisible) {
+    await page.click('#chat-body .proposal-card [data-pact="confirm"]');
+    await settle(page, 900);
+    const storedAfterConfirm = await memoryCount();
+    log(storedAfterConfirm === storedAfterUndo + 1, 'confirming stores the held memory',
+      { storedAfterConfirm });
+  }
+  // Back to the default so later screens see the shipped configuration.
+  await goto(page, 'memory', '[data-switch="confirm_mode"]');
+  await page.click('[data-switch="confirm_mode"]');
+  await settle(page, 500);
+  await goto(page, 'chat', '#composer');
 
   /* composer controls */
   const counterBefore = await page.textContent('.composer-foot');

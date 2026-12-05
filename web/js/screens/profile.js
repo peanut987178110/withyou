@@ -198,6 +198,12 @@ function relName(id) {
 
 /* ----------------------------------------------------------------- memory */
 
+/** Saved within the last day — the "New" badge that replaces the confirmation. */
+function isFresh(iso) {
+  const at = Date.parse(iso || '');
+  return Number.isFinite(at) && Date.now() - at < 24 * 3600 * 1000;
+}
+
 route('memory', async () => {
   if (!state.me) return html`<div class="screen">${loadingBlock()}</div>`;
   const data = await api.get('/memories');
@@ -224,6 +230,12 @@ route('memory', async () => {
           <button class="toggle" role="switch" data-switch="extraction_enabled"
             aria-checked="${settings.extraction_enabled ? 'true' : 'false'}"
             aria-label="${t('memory.extraction')}"></button>
+        </div>
+        <div class="setting">
+          <span class="label">${t('memory.askFirst')}<small>${t('memory.askFirstSub')}</small></span>
+          <button class="toggle" role="switch" data-switch="confirm_mode"
+            aria-checked="${settings.confirm_mode === 'ask' ? 'true' : 'false'}"
+            aria-label="${t('memory.askFirst')}"></button>
         </div>
         <div class="setting">
           <span class="label">${t('memory.retrieval')}<small>${t('memory.retrievalSub')}</small></span>
@@ -263,6 +275,7 @@ route('memory', async () => {
             <div class="memory-card" data-mid="${m.id}">
               <div class="top">
                 <span class="badge good">${t('memory.confirmedAgo', { ago: timeAgo(m.created_at) })}</span>
+                ${isFresh(m.created_at) ? html`<span class="badge accent">${t('memory.newBadge')}</span>` : ''}
                 <span class="tiny">${m.category}</span>
               </div>
               <div class="text">${m.text}</div>
@@ -294,21 +307,27 @@ export async function mountMemory(root) {
     sw.addEventListener('click', async () => {
       const key = sw.getAttribute('data-switch');
       const next = sw.getAttribute('aria-checked') !== 'true';
+      // `confirm_mode` is a string ('auto'|'ask'), not a boolean. Mapping it
+      // here keeps the toggle markup and the version-conflict recovery shared.
+      const value = key === 'confirm_mode' ? (next ? 'ask' : 'auto') : next;
       // 每次点击都重新读版本号：连着改两次时，第一次成功后服务端 version 已经 +1，
       // 沿用闭包里的旧值第二次必然 409，而用户看到的只是"开关又弹回去了"。
       const current = (state.memorySettings && state.memorySettings.version) || version;
       sw.setAttribute('aria-checked', String(next));
       try {
-        const fresh = await api.patch('/settings/memory', { [key]: next, version: current });
+        const fresh = await api.patch('/settings/memory', { [key]: value, version: current });
         state.memorySettings = fresh;
-        toast(next ? t('memory.toastOn') : t('memory.toastOff'));
+        if (key === 'confirm_mode') toast(next ? t('memory.askOn') : t('memory.askOff'));
+        else toast(next ? t('memory.toastOn') : t('memory.toastOff'));
         await loadSession().catch(() => {});
       } catch (err) {
         if (err && err.status === 409) {
           const fresh = await api.get('/settings/memory').catch(() => null);
           if (fresh) {
             state.memorySettings = fresh;
-            sw.setAttribute('aria-checked', String(fresh[key] === true || fresh[key] === 1));
+            const on = key === 'confirm_mode' ? fresh[key] === 'ask'
+              : (fresh[key] === true || fresh[key] === 1);
+            sw.setAttribute('aria-checked', String(on));
           }
           toast(t('memory.toastConflict'), 'error');
           return;

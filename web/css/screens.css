@@ -423,6 +423,25 @@
 .proposal-card p { font-size: 13.5px; line-height: 1.55; margin: 7px 0 12px; }
 .proposal-actions { display: flex; gap: 7px; flex-wrap: wrap; }
 
+/* Auto-saved memory (v2.4): quieter than a proposal card on purpose. The fact
+ * is already kept, so this is a receipt with an undo, not a question. */
+.memory-chip {
+  display: flex; align-items: center; gap: 8px;
+  align-self: stretch;
+  margin-top: 2px;
+  padding: 9px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  background: var(--paper-2);
+  font-size: 12.5px;
+  color: #5c5680;
+}
+.memory-chip .chip-dot { color: var(--lilac-ink); flex: none; }
+.memory-chip .chip-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.memory-chip .btn.link { flex: none; }
+.memory-chip.undone { color: #8a8699; }
+.memory-chip.undone .chip-dot { color: #3f9b6d; }
+
 .chat-suggestions {
   display: flex; gap: 7px; overflow-x: auto; padding: 4px 16px 8px;
   scrollbar-width: none;

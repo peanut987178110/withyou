@@ -188,6 +188,7 @@ export async function streamMessage(messageId, handlers) {
     else if (type === 'message.failed') { sawTerminal = true; on.failed && on.failed(payload); }
     else if (type === 'message.canceled') { sawTerminal = true; on.canceled && on.canceled(payload); }
     else if (type === 'memory.proposed' && on.proposal) on.proposal(payload);
+    else if (type === 'memory.saved' && on.saved) on.saved(payload);
     else if (type === 'message.started' && on.started) on.started(payload);
   };
 
@@ -250,6 +251,7 @@ async function pollMessage(messageId, ctx) {
       seq = Math.max(seq, ev.seq);
       if (ev.type === 'message.delta' && on.delta) on.delta(ev.payload.delta || '');
       if (ev.type === 'memory.proposed' && on.proposal) on.proposal(ev.payload);
+      if (ev.type === 'memory.saved' && on.saved) on.saved(ev.payload);
       if (ev.type === 'message.completed') { on.completed && on.completed(ev.payload); return; }
       if (ev.type === 'message.blocked') { on.blocked && on.blocked(ev.payload); return; }
       if (ev.type === 'message.failed') { on.failed && on.failed(ev.payload); return; }

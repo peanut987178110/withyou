@@ -172,6 +172,9 @@ CREATE TABLE IF NOT EXISTS memory_settings (
   user_id TEXT PRIMARY KEY,
   extraction_enabled INTEGER NOT NULL DEFAULT 1,
   retrieval_enabled INTEGER NOT NULL DEFAULT 1,
+  -- v2.4: 'auto' saves ordinary facts as they come up; 'ask' holds every
+  -- candidate until the user says yes. Sensitive categories always ask.
+  confirm_mode TEXT NOT NULL DEFAULT 'auto',
   version INTEGER NOT NULL DEFAULT 1
 );
 
@@ -197,6 +200,9 @@ CREATE TABLE IF NOT EXISTS memory_proposals (
   text TEXT NOT NULL,
   category TEXT NOT NULL DEFAULT 'general',
   source_message_id TEXT,
+  -- Set when this candidate became a memory, whether by auto-save or by a
+  -- confirmation. Undo uses it to suppress the same fact for 30 days.
+  memory_id TEXT,
   status TEXT NOT NULL DEFAULT 'proposed',
   created_at TEXT NOT NULL,
   expires_at TEXT
@@ -495,6 +501,10 @@ def init_db() -> None:
 # every request that touches it.
 _MIGRATIONS: dict[str, list[tuple[str, str]]] = {
     "companions": [("voice_profile", "TEXT NOT NULL DEFAULT '{}'")],
+    # v2.4 memory: auto-save by default, with the candidate row kept as an
+    # audit trail and a link back to the memory it produced.
+    "memory_settings": [("confirm_mode", "TEXT NOT NULL DEFAULT 'auto'")],
+    "memory_proposals": [("memory_id", "TEXT")],
     "call_turns": [
         ("audio_key", "TEXT"),
         ("duration_ms", "INTEGER NOT NULL DEFAULT 0"),

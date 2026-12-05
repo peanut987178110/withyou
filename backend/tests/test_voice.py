@@ -228,7 +228,7 @@ def test_r41_first_call_must_be_user_initiated(client):
 
 def test_r41_ai_calling_locked_until_a_long_call_happens(client):
     user = headers_for(client)
-    _age_account(4)(user)          # clear the 72h half of the gate
+    _age_account(4, real_now=True)(user)   # clear the 72h half of the gate
     assert overview(client, user)["authorization"]["ai_may_call"] is False
     talk(client, user, 30)
     # 30s is not enough: needs > 60s.
@@ -276,15 +276,25 @@ def _unlock(client, user):
     talk(client, user, 90)
 
 
-def _age_account(days: int):
-    """Move the account's created_at back so the 72h gate can be tested."""
+def _age_account(days: int, *, real_now: bool = False):
+    """Move the account's created_at back so the 72h gate can be tested.
+
+    Anchored on the frozen trigger clock (NIGHT), not on real `utcnow()`: the
+    trigger tests believe it is 2026-12-01 22:00, so an account "aged 5 days"
+    from today's date is younger than 72 hours in the engine's time as soon as
+    the suite runs a few days after that date. The suite went red on the
+    calendar, not because anything changed. The one test that runs on the real
+    clock passes `real_now=True`.
+    """
+    from datetime import datetime, timedelta
+
     from app.core import connect, utcnow
-    from datetime import timedelta
 
     def apply(user):
+        base = utcnow() if real_now else datetime.fromisoformat(NIGHT)
         with connect() as conn:
             conn.execute("UPDATE users SET created_at=? WHERE id=?",
-                         ((utcnow() - timedelta(days=days)).isoformat(timespec="seconds")
+                         ((base - timedelta(days=days)).isoformat(timespec="seconds")
                           .replace("+00:00", "Z"), user["id"]))
     return apply
 

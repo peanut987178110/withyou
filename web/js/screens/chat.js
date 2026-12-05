@@ -170,6 +170,33 @@ async function copyText(text) {
 
 /* ------------------------------------------------------------- proposals */
 
+/**
+ * Auto-saved memory (v2.4). The fact is already kept; this chip is how the
+ * user sees it without opening the memory center, and the undo is the same
+ * delete the memory center uses. It sits under the reply that produced it.
+ */
+function savedChip(m) {
+  return `<div class="memory-chip" data-mid="${m.id}">
+    <span class="chip-dot">✦</span>
+    <span class="chip-text">${escapeText(t('memory.savedChip', { text: m.text }))}</span>
+    <button class="btn sm link" type="button" data-undo="${m.id}">${t('memory.undo')}</button>
+  </div>`;
+}
+
+async function undoMemory(id, btn) {
+  try {
+    await api.del(`/memories/${id}`);
+    const chip = btn.closest('.memory-chip');
+    if (chip) {
+      chip.classList.add('undone');
+      chip.innerHTML = `<span class="chip-dot">✓</span><span class="chip-text">${escapeText(t('memory.undone'))}</span>`;
+    }
+    await loadSession().catch(() => {});
+  } catch (err) {
+    toast(err.display || err.message || t('memory.undoFail'), 'error');
+  }
+}
+
 function proposalCard(p) {
   return `<div class="proposal-card" data-pid="${p.id}">
     <div class="eyebrow">${escapeText(p.category || t('chat.categoryFallback'))} · ${t('chat.proposalSuggested')}</div>
@@ -460,6 +487,11 @@ function mountChat(root) {
         // Anchor the card to the reply that produced it, not to the bottom of
         // the thread — otherwise a card can appear below a newer message.
         turn.node.insertAdjacentHTML('afterend', proposalCard(p));
+      },
+      saved: (m) => {
+        // Already stored server-side; the chip is the visible record and the
+        // undo is the edit path. Anchored like a proposal card.
+        turn.node.insertAdjacentHTML('afterend', savedChip(m));
       },
       completed: (payload) => {
         if (turn.stopped) return;
@@ -819,6 +851,11 @@ function mountChat(root) {
       } catch (err) {
         toast(err.display || err.message || t('voice.noteDeleteFail'), 'error');
       }
+      return;
+    }
+    const undoBtn = ev.target.closest('[data-undo]');
+    if (undoBtn) {
+      await undoMemory(undoBtn.getAttribute('data-undo'), undoBtn);
       return;
     }
     const pbtn = ev.target.closest('[data-pact]');

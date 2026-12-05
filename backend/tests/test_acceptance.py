@@ -88,16 +88,14 @@ def test_t05_deleted_memory_is_never_retrieved(client):
     res = send(client, user["headers"], comp["conversation_id"],
                "I really love jazz and rainy afternoons with a book.")
     done = wait_message(client, user["headers"], res["message_id"])
-    proposals = [e for e in done["events"] if e["type"] == "memory.proposed"]
-    if not proposals:
-        # extraction may dedupe; force one through the service layer instead.
-        pytest.skip("no proposal generated for this phrasing")
-    pid = proposals[0]["payload"]["id"]
-    client.post(f"/api/v1/memory-proposals/{pid}/decision", json={"decision": "confirm"},
-                headers=user["headers"])
+    # v2.4: an ordinary preference is saved straight away and announced with
+    # memory.saved, so this test no longer has to push a proposal through.
+    saved = [e["payload"] for e in done["events"] if e["type"] == "memory.saved"]
+    assert saved, done["events"]
     memories = client.get("/api/v1/memories", headers=user["headers"]).json()["data"]["items"]
     assert memories
-    mid = memories[0]["id"]
+    mid = saved[0]["id"]
+    assert mid in [m["id"] for m in memories]
     res = client.delete(f"/api/v1/memories/{mid}", headers=user["headers"])
     assert res.status_code == 202
     assert res.json()["data"]["read_blocked"] is True
@@ -116,7 +114,9 @@ def test_t06_extraction_off_creates_no_proposals(client):
                "I really love jazz and rainy mornings.")
     done = wait_message(client, user["headers"], res["message_id"])
     assert done["status"] == "completed"
-    assert not [e for e in done["events"] if e["type"] == "memory.proposed"]
+    assert not [e for e in done["events"]
+                if e["type"] in ("memory.proposed", "memory.saved")]
+    assert client.get("/api/v1/memories", headers=user["headers"]).json()["data"]["items"] == []
 
 
 # ------------------------------------------------- T07 retrieval disabled
@@ -124,13 +124,10 @@ def test_t06_extraction_off_creates_no_proposals(client):
 def test_t07_retrieval_off_ignores_stored_memory(client):
     user = register(client)
     comp = make_companion(client, user["headers"])
-    # Put a confirmed memory in directly through the API flow.
+    # Put a confirmed memory in through the normal auto-save path.
     res = send(client, user["headers"], comp["conversation_id"], "I love jazz.")
     done = wait_message(client, user["headers"], res["message_id"])
-    props = [e for e in done["events"] if e["type"] == "memory.proposed"]
-    if props:
-        client.post(f"/api/v1/memory-proposals/{props[0]['payload']['id']}/decision",
-                    json={"decision": "confirm"}, headers=user["headers"])
+    assert [e for e in done["events"] if e["type"] == "memory.saved"], done["events"]
     client.patch("/api/v1/settings/memory", json={"retrieval_enabled": False},
                  headers=user["headers"])
     res = send(client, user["headers"], comp["conversation_id"], "What do you remember about me?")
@@ -143,11 +140,13 @@ def test_t07_retrieval_off_ignores_stored_memory(client):
 def test_t08_session_only_is_not_long_term(client):
     user = register(client)
     comp = make_companion(client, user["headers"])
+    # The session-only choice only exists for a held proposal, so ask first.
+    client.patch("/api/v1/settings/memory", json={"confirm_mode": "ask"},
+                 headers=user["headers"])
     res = send(client, user["headers"], comp["conversation_id"], "I love jazz music.")
     done = wait_message(client, user["headers"], res["message_id"])
     props = [e for e in done["events"] if e["type"] == "memory.proposed"]
-    if not props:
-        pytest.skip("no proposal generated")
+    assert props, done["events"]
     pid = props[0]["payload"]["id"]
     out = client.post(f"/api/v1/memory-proposals/{pid}/decision",
                       json={"decision": "session_only"}, headers=user["headers"])
@@ -444,13 +443,10 @@ def test_t23_memory_delete_keeps_chat_history(client):
     comp = make_companion(client, user["headers"])
     res = send(client, user["headers"], comp["conversation_id"], "I love jazz.")
     done = wait_message(client, user["headers"], res["message_id"])
-    props = [e for e in done["events"] if e["type"] == "memory.proposed"]
-    if not props:
-        pytest.skip("no proposal generated")
-    client.post(f"/api/v1/memory-proposals/{props[0]['payload']['id']}/decision",
-                json={"decision": "confirm"}, headers=user["headers"])
-    mems = client.get("/api/v1/memories", headers=user["headers"]).json()["data"]["items"]
-    client.delete(f"/api/v1/memories/{mems[0]['id']}", headers=user["headers"])
+    saved = [e["payload"] for e in done["events"] if e["type"] == "memory.saved"]
+    assert saved, done["events"]
+    mid = saved[0]["id"]
+    client.delete(f"/api/v1/memories/{mid}", headers=user["headers"])
     msgs = client.get(f"/api/v1/conversations/{comp['conversation_id']}/messages",
                       headers=user["headers"]).json()["data"]["items"]
     assert any(m["content"] == "I love jazz." for m in msgs)

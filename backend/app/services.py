@@ -194,6 +194,7 @@ def memory_settings(conn: sqlite3.Connection, user_id: str) -> dict[str, Any]:
     return {
         "extraction_enabled": bool(row["extraction_enabled"]),
         "retrieval_enabled": bool(row["retrieval_enabled"]),
+        "confirm_mode": row.get("confirm_mode") or "auto",
         "version": row["version"],
     }
 
@@ -217,37 +218,78 @@ def _normal(text: str) -> str:
     return re.sub(r"[^a-z0-9 ]+", "", (text or "").lower()).strip()
 
 
-def create_proposals(conn: sqlite3.Connection, user: dict[str, Any], companion_id: str,
-                     source_message_id: str, proposals: list[dict[str, str]]) -> list[dict[str, Any]]:
-    if not proposals:
-        return []
+# Categories that can be saved as they come up. Everything else — an unfamiliar
+# category, or anything the extractor flags as sensitive (it drops those before
+# they reach here) — waits for an explicit yes. Auto-save is the default because
+# every comparable product does it; the allow-list is what keeps "auto" from
+# quietly turning into "unreviewed".
+AUTO_SAVE_CATEGORIES = frozenset({"preference", "work", "identity", "goal", "pet"})
+
+
+def create_candidates(conn: sqlite3.Connection, user: dict[str, Any], companion_id: str,
+                      source_message_id: str,
+                      candidates: list[dict[str, str]]) -> dict[str, list[dict[str, Any]]]:
+    """Turn extracted candidates into either a saved memory or a pending proposal.
+
+    Returns {"saved": [...], "proposals": [...]}. In `auto` mode (the default)
+    an allow-listed fact is written straight to memory and a chip is shown in
+    the transcript with an undo; the proposal row is kept as an audit trail and
+    as the link the undo uses to suppress the same fact for 30 days. In `ask`
+    mode, and for every category outside the allow-list, nothing is kept until
+    the user confirms.
+    """
+    result: dict[str, list[dict[str, Any]]] = {"saved": [], "proposals": []}
+    if not candidates:
+        return result
     settings = ensure_memory_settings(conn, user["id"])
     if not settings["extraction_enabled"]:
-        return []
+        return result
+    mode = (settings.get("confirm_mode") or "auto")
     existing = [dict(r) for r in conn.execute(
-        "SELECT * FROM memories WHERE user_id=?", (user["id"],)).fetchall()]
+        "SELECT text FROM memories WHERE user_id=? AND status<>'deleted'", (user["id"],)
+    ).fetchall()]
     pending = [dict(r) for r in conn.execute(
-        "SELECT * FROM memory_proposals WHERE user_id=? AND status='proposed'", (user["id"],)
+        "SELECT text FROM memory_proposals WHERE user_id=? AND status IN ('proposed','auto_confirmed')",
+        (user["id"],),
     ).fetchall()]
     seen = {_normal(m["text"]) for m in existing + pending}
     recent_rejected = {_normal(r["text"]) for r in conn.execute(
         "SELECT text FROM memory_proposals WHERE user_id=? AND status='rejected'"
         " AND created_at >= datetime('now','-30 days')", (user["id"],)).fetchall()}
-    created = []
-    for proposal in proposals:
-        norm = _normal(proposal["text"])
+    now = now_iso()
+    for candidate in candidates:
+        text = candidate["text"]
+        norm = _normal(text)
         if norm in seen or norm in recent_rejected:
             continue
+        category = candidate.get("category", "general")
         pid = new_id("prop")
-        conn.execute(
-            "INSERT INTO memory_proposals(id,user_id,companion_id,text,category,source_message_id,status,created_at,expires_at)"
-            " VALUES (?,?,?,?,?,?,'proposed',?,?)",
-            (pid, user["id"], companion_id, proposal["text"], proposal.get("category", "general"),
-             source_message_id, now_iso(), iso_in_days(7)),
-        )
-        created.append({"id": pid, "text": proposal["text"], "category": proposal.get("category", "general")})
+        if mode == "auto" and category in AUTO_SAVE_CATEGORIES:
+            mem_id = new_id("mem")
+            conn.execute(
+                "INSERT INTO memories(id,user_id,companion_id,text,category,status,version,"
+                "source_message_id,source_date,created_at) VALUES (?,?,?,?,?,'confirmed',1,?,?,?)",
+                (mem_id, user["id"], companion_id, text, category, source_message_id, now, now),
+            )
+            conn.execute(
+                "INSERT INTO memory_proposals(id,user_id,companion_id,text,category,"
+                "source_message_id,memory_id,status,created_at)"
+                " VALUES (?,?,?,?,?,?,?,'auto_confirmed',?)",
+                (pid, user["id"], companion_id, text, category, source_message_id, mem_id, now),
+            )
+            result["saved"].append({"id": mem_id, "proposal_id": pid, "text": text,
+                                    "category": category, "created_at": now})
+        else:
+            conn.execute(
+                "INSERT INTO memory_proposals(id,user_id,companion_id,text,category,"
+                "source_message_id,status,created_at,expires_at)"
+                " VALUES (?,?,?,?,?,?,'proposed',?,?)",
+                (pid, user["id"], companion_id, text, category, source_message_id,
+                 now, iso_in_days(7)),
+            )
+            result["proposals"].append({"id": pid, "text": text, "category": category})
         seen.add(norm)
-    return created
+    return result
 
 
 def decide_proposal(conn: sqlite3.Connection, user_id: str, proposal_id: str,
@@ -276,7 +318,8 @@ def decide_proposal(conn: sqlite3.Connection, user_id: str, proposal_id: str,
                  proposal["category"], proposal["source_message_id"], now_iso(), now_iso()),
             )
             mem = {"id": mem_id, "text": proposal["text"], "version": 1}
-        conn.execute("UPDATE memory_proposals SET status='confirmed' WHERE id=?", (proposal_id,))
+        conn.execute("UPDATE memory_proposals SET status='confirmed', memory_id=? WHERE id=?",
+                     (mem["id"], proposal_id))
         return {"decision": "confirm", "memory_id": mem["id"], "status": "confirmed",
                 "version": mem.get("version", 1), "text": mem["text"]}
     if decision == "reject":
@@ -296,6 +339,27 @@ def delete_memory(conn: sqlite3.Connection, user_id: str, memory_id: str) -> str
         "UPDATE memories SET status='deleted', deleted_at=? WHERE id=? AND user_id=?",
         (now_iso(), memory_id, user_id),
     )
+    # Undo has to survive the next extraction, or "forget that" only lasts until
+    # the user mentions it again. Marking the originating candidate rejected
+    # puts the fact in create_candidates()'s 30-day suppression window.
+    linked = conn.execute(
+        "SELECT id FROM memory_proposals WHERE user_id=?"
+        " AND (memory_id=? OR (memory_id IS NULL AND text=?))",
+        (user_id, memory_id, row["text"]),
+    ).fetchall()
+    if linked:
+        conn.execute(
+            "UPDATE memory_proposals SET status='rejected' WHERE user_id=? AND id IN (%s)"
+            % ",".join("?" * len(linked)),
+            [user_id] + [r["id"] for r in linked],
+        )
+    else:
+        conn.execute(
+            "INSERT INTO memory_proposals(id,user_id,companion_id,text,category,memory_id,"
+            "status,created_at) VALUES (?,?,?,?,?,?,'rejected',?)",
+            (new_id("prop"), user_id, row["companion_id"], row["text"], row["category"],
+             memory_id, now_iso()),
+        )
     # Tombstone is committed with the request; retrieval reads only confirmed rows,
     # so this is an immediate read block (T05).
     job_id = new_id("job")

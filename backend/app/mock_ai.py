@@ -322,9 +322,16 @@ def extract_memories(text: str, existing: list[dict[str, Any]],
     seen = {_normalise(m.get("text", "")) for m in existing}
     seen |= {_normalise(p.get("text", "")) for p in proposals}
     out: list[dict[str, str]] = []
+    # Matching happens on the lower-cased copy, but the memory is shown to the
+    # user, so the captured value has to come back from the original text or
+    # every proper noun would be flattened ("I work at Acme" -> "acme"). The
+    # slice is only safe when lowercasing kept the string length, which is the
+    # normal case; otherwise fall back to the lower-cased match.
+    same_length = len(low) == len(text or "")
     for pattern, category, template in patterns:
         for m in re.finditer(pattern, low):
-            value = m.group(1).strip(" .,'\"。！？!?，,")
+            value = (text[m.start(1):m.end(1)] if same_length else m.group(1))
+            value = value.strip(" .,'\"。！？!?，,")
             value = re.sub(r"\s+", " ", value)
             if not value or len(value) < 2:
                 continue

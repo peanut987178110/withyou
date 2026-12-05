@@ -367,11 +367,19 @@ def run_generation(message_id: str, user: dict[str, Any], companion: sqlite3.Row
                 return
             conn.execute("UPDATE messages SET content=?, status='completed' WHERE id=?",
                          (reply, message_id))
+            saved: list[dict[str, Any]] = []
             proposals: list[dict[str, Any]] = []
             if extraction_enabled and not result.get("memory_proposals"):
                 candidates = mock_ai.extract_memories(text, memories, [], user.get("locale"))
-                proposals = services.create_proposals(
+                produced = services.create_candidates(
                     conn, user, companion["id"], message_id, candidates[:3])
+                saved = produced["saved"]
+                proposals = produced["proposals"]
+            # `memory.saved` is the auto-save path (v2.4): the fact is already
+            # kept, and the chip under the reply is how the user sees and undoes
+            # it. `memory.proposed` is the ask path and still waits for a yes.
+            for memory in saved:
+                append_event(conn, message_id, "memory.saved", memory)
             for proposal in proposals:
                 append_event(conn, message_id, "memory.proposed", proposal)
             append_event(conn, message_id, "message.completed", {
