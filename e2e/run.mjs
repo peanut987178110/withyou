@@ -468,6 +468,37 @@ try {
     log(storedAfterConfirm === storedAfterUndo + 1, 'confirming stores the held memory',
       { storedAfterConfirm });
   }
+  /* session-only is real: usable in this chat, never stored long-term */
+  const memoryState = () => page.evaluate(async () => {
+    const r = await fetch('/api/v1/memories', {
+      headers: { Authorization: 'Bearer ' + localStorage.getItem('wy_token') },
+    });
+    const d = (await r.json()).data;
+    return { stored: d.items.length, session: (d.session_items || []).length };
+  });
+  const beforeSession = await memoryState();
+  await sendMessage(page, 'I live in Osaka.');
+  await page.waitForSelector('#chat-body .proposal-card', { timeout: 15000 }).catch(() => {});
+  const pendingBeforeClick = await page.evaluate(async () => {
+    const r = await fetch('/api/v1/memories', {
+      headers: { Authorization: 'Bearer ' + localStorage.getItem('wy_token') },
+    });
+    const d = (await r.json()).data;
+    return (d.proposals || []).length;
+  });
+  const sessionClicked = await page.click('#chat-body .proposal-card [data-pact="session_only"]')
+    .then(() => true).catch(() => false);
+  await settle(page, 900);
+  const afterSession = await memoryState();
+  log(sessionClicked && afterSession.stored === beforeSession.stored && afterSession.session >= 1,
+    'session-only is usable in this chat without becoming a long-term memory',
+    { beforeSession, afterSession, sessionClicked, pendingBeforeClick });
+  await goto(page, 'memory', '.memory-card');
+  const sessionCard = await page.waitForSelector('.memory-card[data-sid]', { timeout: 8000 })
+    .then(() => true).catch(() => false);
+  log(sessionCard, 'memory center lists the temporary item under "Just this chat"');
+  await shot(page, '07c-session-only');
+
   // Back to the default so later screens see the shipped configuration.
   await goto(page, 'memory', '[data-switch="confirm_mode"]');
   await page.click('[data-switch="confirm_mode"]');

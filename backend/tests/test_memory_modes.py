@@ -220,3 +220,140 @@ def test_init_db_adds_v24_columns_to_an_old_database(client, tmp_path, monkeypat
         "SELECT confirm_mode, version FROM memory_settings WHERE user_id='u-old'"
     ).fetchone() == ("auto", 4)
     conn.close()
+
+
+# ------------------------------------------------------- session only
+
+def _location_proposal(client, headers: str, conversation_id: str) -> dict:
+    res = send(client, headers, conversation_id, "I live in Lisbon.")
+    done = wait_message(client, headers, res["message_id"])
+    waiting = _events(done, "memory.proposed")
+    assert len(waiting) == 1, done["events"]
+    return waiting[0]
+
+
+def test_session_only_lives_in_this_chat_and_never_becomes_a_memory(client):
+    user = register(client)
+    comp = make_companion(client, user["headers"])
+    proposal = _location_proposal(client, user["headers"], comp["conversation_id"])
+
+    out = client.post(f"/api/v1/memory-proposals/{proposal['id']}/decision",
+                      json={"decision": "session_only"}, headers=user["headers"])
+    assert out.status_code == 200, out.text
+    assert out.json()["data"]["proposal_status"] == "session_only"
+    assert out.json()["data"]["expires_at"]
+    assert _memories(client, user["headers"]) == []
+
+    listing = client.get("/api/v1/memories", headers=user["headers"]).json()["data"]
+    assert [s["id"] for s in listing["session_items"]] == [proposal["id"]]
+    assert listing["proposals"] == []
+
+    # In the same chat she may bring it up without it becoming long-term.
+    res = send(client, user["headers"], comp["conversation_id"],
+               "Lisbon is lovely this time of year.")
+    done = wait_message(client, user["headers"], res["message_id"])
+    assert "Lisbon" in done["content"], done["content"]
+    assert _memories(client, user["headers"]) == []
+
+
+def test_session_only_is_gone_after_its_window(client):
+    from app import core
+
+    user = register(client)
+    comp = make_companion(client, user["headers"])
+    proposal = _location_proposal(client, user["headers"], comp["conversation_id"])
+    client.post(f"/api/v1/memory-proposals/{proposal['id']}/decision",
+                json={"decision": "session_only"}, headers=user["headers"])
+
+    with core.connect() as conn:
+        conn.execute("UPDATE memory_proposals SET expires_at=? WHERE id=?",
+                     ("2000-01-01T00:00:00Z", proposal["id"]))
+
+    res = send(client, user["headers"], comp["conversation_id"],
+               "Lisbon is lovely this time of year.")
+    done = wait_message(client, user["headers"], res["message_id"])
+    assert "Lisbon" not in done["content"], done["content"]
+
+    listing = client.get("/api/v1/memories", headers=user["headers"]).json()["data"]
+    assert listing["session_items"] == []
+    with core.connect() as conn:
+        row = conn.execute("SELECT status FROM memory_proposals WHERE id=?",
+                           (proposal["id"],)).fetchone()
+    assert row["status"] == "expired"
+
+
+# ------------------------------------------------------------- expiration
+
+def test_a_pending_candidate_expires_after_its_week(client):
+    from app import core
+
+    user = register(client)
+    comp = make_companion(client, user["headers"])
+    proposal = _location_proposal(client, user["headers"], comp["conversation_id"])
+
+    with core.connect() as conn:
+        conn.execute("UPDATE memory_proposals SET expires_at=? WHERE id=?",
+                     ("2000-01-01T00:00:00Z", proposal["id"]))
+
+    listing = client.get("/api/v1/memories", headers=user["headers"]).json()["data"]
+    assert listing["proposals"] == []
+    with core.connect() as conn:
+        row = conn.execute("SELECT status FROM memory_proposals WHERE id=?",
+                           (proposal["id"],)).fetchone()
+    assert row["status"] == "expired"
+
+    # An expired candidate is not a rejection: saying it again may propose it
+    # again, because the user never said no.
+    res = send(client, user["headers"], comp["conversation_id"], "I live in Lisbon.")
+    done = wait_message(client, user["headers"], res["message_id"])
+    assert len(_events(done, "memory.proposed")) == 1
+
+
+# --------------------------------------------------------- bounds & scope
+
+def test_identity_facts_now_wait_for_confirmation(client):
+    user = register(client)
+    comp = make_companion(client, user["headers"])
+    res = send(client, user["headers"], comp["conversation_id"], "I'm a nurse.")
+    done = wait_message(client, user["headers"], res["message_id"])
+
+    assert _events(done, "memory.saved") == [], done["events"]
+    waiting = _events(done, "memory.proposed")
+    assert len(waiting) == 1
+    assert waiting[0]["category"] == "identity"
+    assert _memories(client, user["headers"]) == []
+
+
+def test_auto_save_stops_at_the_storage_cap(client, monkeypatch):
+    from app import services
+
+    monkeypatch.setattr(services, "MEMORY_MAX_ITEMS", 1)
+    user = register(client)
+    comp = make_companion(client, user["headers"])
+
+    first = send(client, user["headers"], comp["conversation_id"], "I love jazz.")
+    done = wait_message(client, user["headers"], first["message_id"])
+    assert len(_events(done, "memory.saved")) == 1
+
+    second = send(client, user["headers"], comp["conversation_id"], "I love coffee.")
+    done = wait_message(client, user["headers"], second["message_id"])
+    assert _events(done, "memory.saved") == []
+    assert len(_events(done, "memory.proposed")) == 1
+    assert len(_memories(client, user["headers"])) == 1
+
+
+def test_retrieval_returns_a_bounded_newest_first_list(client, monkeypatch):
+    from app import core, services
+
+    monkeypatch.setattr(services, "MEMORY_CONTEXT_LIMIT", 2)
+    user = register(client)
+    comp = make_companion(client, user["headers"])
+    for fact in ("I love jazz.", "I love coffee.", "I love tea."):
+        res = send(client, user["headers"], comp["conversation_id"], fact)
+        wait_message(client, user["headers"], res["message_id"])
+
+    with core.connect() as conn:
+        rows = services.confirmed_memories(conn, user["id"], comp["companion_id"])
+    assert len(rows) == 2
+    assert rows[0]["text"] == "You enjoy tea."
+    assert rows[1]["text"] == "You enjoy coffee."

@@ -62,6 +62,9 @@ async def list_memories(request: Request, status: str | None = None,
     user = require_user(request)
     limit = max(1, min(int(limit or 20), 100))
     with connect() as conn:
+        # A proposal's deadline is enforced on read as well as on write; an app
+        # that is opened after a week should not show last week's pending cards.
+        services.expire_memory_proposals(conn, user["id"])
         sql = "SELECT * FROM memories WHERE user_id=?"
         args: list[Any] = [user["id"]]
         if status:
@@ -82,7 +85,9 @@ async def list_memories(request: Request, status: str | None = None,
             ).fetchall()
         ]
         settings = services.memory_settings(conn, user["id"])
-    return ok(request, {"items": memories, "proposals": proposals, "settings": settings,
+        session_items = services.active_session_items(conn, user["id"])
+    return ok(request, {"items": memories, "proposals": proposals,
+                        "session_items": session_items, "settings": settings,
                         "next_cursor": None})
 
 

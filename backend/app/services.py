@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 from datetime import datetime, timezone
@@ -10,7 +11,7 @@ from typing import Any
 from . import content
 from .core import (
     ApiError, add_ledger, connect, day_bucket, ensure_memory_settings,
-    iso_in_days, new_id, now_iso, utcnow,
+    iso_in, iso_in_days, new_id, now_iso, utcnow,
 )
 
 
@@ -200,7 +201,14 @@ def memory_settings(conn: sqlite3.Connection, user_id: str) -> dict[str, Any]:
 
 
 def confirmed_memories(conn: sqlite3.Connection, user_id: str, companion_id: str | None = None,
-                       *, retrieval_only: bool = False) -> list[dict[str, Any]]:
+                       *, retrieval_only: bool = False, limit: int | None = None) -> list[dict[str, Any]]:
+    """Memories the model may use, newest first.
+
+    `limit` is not cosmetic: the caller hands this list to a model, and an
+    unbounded list turns into an unbounded prompt. The default is small enough
+    for the light profile and applies to every call site that does not ask for
+    something else.
+    """
     sql = "SELECT * FROM memories WHERE user_id=? AND status='confirmed'"
     args: list[Any] = [user_id]
     if companion_id:
@@ -210,8 +218,68 @@ def confirmed_memories(conn: sqlite3.Connection, user_id: str, companion_id: str
         settings = ensure_memory_settings(conn, user_id)
         if not settings["retrieval_enabled"]:
             return []
-    sql += " ORDER BY created_at DESC"
+    cap = MEMORY_CONTEXT_LIMIT if limit is None else max(1, int(limit))
+    sql += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+    args.append(cap)
     return [dict(r) for r in conn.execute(sql, args).fetchall()]
+
+
+def expire_memory_proposals(conn: sqlite3.Connection, user_id: str | None = None) -> int:
+    """Retire proposals whose deadline passed.
+
+    `expires_at` used to be written and never read, so a "pending" card sat at
+    the top of the memory page forever. Both kinds of temporary decision share
+    the same clock: a 7-day candidate and a 24-hour session-only fact.
+    """
+    now = now_iso()
+    sql = ("UPDATE memory_proposals SET status='expired'"
+           " WHERE status IN ('proposed','session_only')"
+           " AND expires_at IS NOT NULL AND expires_at <= ?")
+    args: list[Any] = [now]
+    if user_id:
+        sql += " AND user_id=?"
+        args.append(user_id)
+    return conn.execute(sql, args).rowcount
+
+
+def session_memories(conn: sqlite3.Connection, user_id: str, companion_id: str) -> list[dict[str, Any]]:
+    """Facts the user marked "just this chat", while this chat is still alive.
+
+    Scoped to one companion for at most `SESSION_ONLY_HOURS`: switching
+    companions or coming back after the window means she no longer has it.
+    These are deliberately not rows in `memories` — they never show up in the
+    long-term list, and the memory-question branch only counts `confirmed`.
+    """
+    settings = ensure_memory_settings(conn, user_id)
+    if not settings["retrieval_enabled"]:
+        return []
+    rows = conn.execute(
+        "SELECT * FROM memory_proposals WHERE user_id=? AND companion_id=?"
+        " AND status='session_only' AND (expires_at IS NULL OR expires_at > ?)"
+        " ORDER BY created_at DESC, rowid DESC LIMIT ?",
+        (user_id, companion_id, now_iso(), MEMORY_SESSION_LIMIT),
+    ).fetchall()
+    return [{
+        "id": r["id"], "text": r["text"], "category": r["category"],
+        "status": "session_only", "temporary": True,
+        "companion_id": r["companion_id"], "created_at": r["created_at"],
+        "expires_at": r["expires_at"],
+    } for r in rows]
+
+
+def active_session_items(conn: sqlite3.Connection, user_id: str) -> list[dict[str, Any]]:
+    """Everything still marked "just this chat", for the memory center list."""
+    rows = conn.execute(
+        "SELECT * FROM memory_proposals WHERE user_id=? AND status='session_only'"
+        " AND (expires_at IS NULL OR expires_at > ?)"
+        " ORDER BY created_at DESC, rowid DESC",
+        (user_id, now_iso()),
+    ).fetchall()
+    return [{
+        "id": r["id"], "text": r["text"], "category": r["category"],
+        "companion_id": r["companion_id"], "created_at": r["created_at"],
+        "expires_at": r["expires_at"],
+    } for r in rows]
 
 
 def _normal(text: str) -> str:
@@ -223,7 +291,25 @@ def _normal(text: str) -> str:
 # they reach here) — waits for an explicit yes. Auto-save is the default because
 # every comparable product does it; the allow-list is what keeps "auto" from
 # quietly turning into "unreviewed".
-AUTO_SAVE_CATEGORIES = frozenset({"preference", "work", "identity", "goal", "pet"})
+#
+# `identity` used to be here and is not any more: "I'm a nurse" is a profession,
+# but the same pattern also catches "I'm pregnant" or "I'm a Muslim" if the
+# sensitive filter misses a wording. A job title is not worth that risk.
+AUTO_SAVE_CATEGORIES = frozenset({"preference", "work", "goal", "pet"})
+
+# How many confirmed memories may enter one prompt, and how many "just this
+# chat" facts may ride along. Both bound the prompt; neither deletes anything.
+MEMORY_CONTEXT_LIMIT = int(os.environ.get("WITHYOU_MEMORY_CONTEXT_LIMIT", "8"))
+MEMORY_SESSION_LIMIT = int(os.environ.get("WITHYOU_MEMORY_SESSION_LIMIT", "3"))
+
+# Auto-save stops growing at this many confirmed memories. Past it the fact
+# becomes a proposal, so the user chooses whether to exceed the budget instead
+# of the server silently evicting something they said.
+MEMORY_MAX_ITEMS = int(os.environ.get("WITHYOU_MEMORY_MAX_ITEMS", "500"))
+
+# "Just this chat" is scoped to the companion and capped in time. There is no
+# explicit end-of-chat signal in a text thread, so the clock is the backstop.
+SESSION_ONLY_HOURS = 24
 
 
 def create_candidates(conn: sqlite3.Connection, user: dict[str, Any], companion_id: str,
@@ -244,7 +330,12 @@ def create_candidates(conn: sqlite3.Connection, user: dict[str, Any], companion_
     settings = ensure_memory_settings(conn, user["id"])
     if not settings["extraction_enabled"]:
         return result
+    expire_memory_proposals(conn, user["id"])
     mode = (settings.get("confirm_mode") or "auto")
+    confirmed_count = conn.execute(
+        "SELECT COUNT(*) FROM memories WHERE user_id=? AND status='confirmed'", (user["id"],)
+    ).fetchone()[0]
+    at_capacity = confirmed_count >= MEMORY_MAX_ITEMS
     existing = [dict(r) for r in conn.execute(
         "SELECT text FROM memories WHERE user_id=? AND status<>'deleted'", (user["id"],)
     ).fetchall()]
@@ -264,7 +355,7 @@ def create_candidates(conn: sqlite3.Connection, user: dict[str, Any], companion_
             continue
         category = candidate.get("category", "general")
         pid = new_id("prop")
-        if mode == "auto" and category in AUTO_SAVE_CATEGORIES:
+        if mode == "auto" and category in AUTO_SAVE_CATEGORIES and not at_capacity:
             mem_id = new_id("mem")
             conn.execute(
                 "INSERT INTO memories(id,user_id,companion_id,text,category,status,version,"
@@ -326,8 +417,15 @@ def decide_proposal(conn: sqlite3.Connection, user_id: str, proposal_id: str,
         conn.execute("UPDATE memory_proposals SET status='rejected' WHERE id=?", (proposal_id,))
         return {"decision": "reject", "proposal_status": "rejected"}
     if decision == "session_only":
-        conn.execute("UPDATE memory_proposals SET status='session_only' WHERE id=?", (proposal_id,))
-        return {"decision": "session_only", "proposal_status": "session_only"}
+        # Temporary by construction: it is usable in this chat for a day, then
+        # the sweeper retires it. It never becomes a row in `memories`.
+        expires = iso_in(SESSION_ONLY_HOURS * 3600)
+        conn.execute(
+            "UPDATE memory_proposals SET status='session_only', expires_at=? WHERE id=?",
+            (expires, proposal_id),
+        )
+        return {"decision": "session_only", "proposal_status": "session_only",
+                "expires_at": expires}
     raise ApiError(400, "VALIDATION_ERROR", "decision must be confirm, reject or session_only.")
 
 

@@ -230,7 +230,7 @@ APK 里带着 Python 3.12（Chaquopy），启动时在**进程内**起 uvicorn�
 
 ```bash
 cd F:/withyou/backend && python -m pytest -q
-# 141 passed
+# 147 passed
 ```
 
 `tests/test_voice.py` 覆盖 T1/T2/T3/T4 的全部规则条目（R-4.1 ~ R-4.8），
@@ -271,7 +271,7 @@ node e2e/run.mjs            # 默认 http://127.0.0.1:8765，可传 baseUrl
 凡是没有引起跳转 / 请求 / DOM 变化 / toast 的，记为 dead control；
 控制台报错、失败请求也一并计入失败。
 
-当前结果：**114 passed, 0 failed, 0 deadControls, 0 consoleErrors**，
+当前结果：**116 passed, 0 failed, 0 deadControls, 0 consoleErrors**，
 0 失败请求、0 冲突（`/shop` 余额不足会返回 409，所以断言只买得起的那件）。
 
 ### 4. 模拟器端到端（真实触摸 + 真实 IME）
@@ -351,12 +351,20 @@ RTL 下返回键在右边。截图落在 `screenshots/probe-*.png`，是用来�
 
 **记忆**：三个**互相独立**的开关——`extraction_enabled` 决定是否从对话里提取，
 `confirm_mode` 决定候选是否立即保存（`auto` 默认，`ask` 逐条确认），
-`retrieval_enabled` 决定是否在生成时使用。`auto` 下只有五类普通事实
-（preference / work / identity / goal / pet）直接写入并发出 `memory.saved`，
-回复下方出现“记住了：{事实} [撤销]”；位置与未知类别仍生成 `proposed` 候选，
-敏感内容命中过滤后连候选都不生成。撤销走 `DELETE /memories/{id}`，写 tombstone、
-立即阻断检索，并把来源候选标记 `rejected`，同一事实 30 天内不再提取。
+`retrieval_enabled` 决定是否在生成时使用。`auto` 下只有四类普通事实
+（preference / work / goal / pet）直接写入并发出 `memory.saved`，
+回复下方出现“记住了：{事实} [撤销]”；`identity`（“我是护士”）、位置与未知类别
+仍生成 `proposed` 候选，敏感内容命中过滤后连候选都不生成。这是分层确认：
+低危类别自动保存、可撤销，身份与位置要用户点头。撤销走 `DELETE /memories/{id}`，
+写 tombstone、立即阻断检索，并把来源候选标记 `rejected`，同一事实 30 天内不再提取。
 `PATCH /settings/memory` 带版本号，版本过期返回 409，前端会重取最新版本再重试。
+
+“只在这次聊天”不再是软拒绝：`session_only` 会成为同一伴侣 24 小时内的临时记忆，
+与已确认记忆一起进入生成，但不写 `memories`、不参与跨会话检索；记忆中心单列
+“仅本次聊天”区块。没有显式的会话结束信号，24 小时是兜底。候选的 7 天过期
+由读写路径执行，过期标为 `expired`，不显示、也不算拒绝。单次生成默认注入
+8 条已确认记忆加 3 条临时记忆，自动保存达到 500 条后新事实转为候选——
+接真实模型前，这两道闸是硬约束。
 
 **奖励**：三个日任务，规则版本 `2026-11-18.1`
 

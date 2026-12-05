@@ -239,10 +239,17 @@ def send_message(conn: sqlite3.Connection, user: dict[str, Any], conversation_id
                       {"reason": profile["reason"], "replies": int(usage["replies"])})
 
     settings = ensure_memory_settings(conn, user["id"])
+    services.expire_memory_proposals(conn, user["id"])
     memories = services.confirmed_memories(
         conn, user["id"], conv["companion_id"],
         retrieval_only=bool(settings["retrieval_enabled"]),
     )
+    if settings["retrieval_enabled"]:
+        # "Just this chat" lives beside long-term memory, not inside it: it can
+        # shape this reply, but the memory list and the "what do you remember"
+        # branch still only see confirmed rows.
+        memories = memories + services.session_memories(
+            conn, user["id"], conv["companion_id"])
     history = conversation_history(conn, conversation_id)
     if profile["model"] == "light":
         # The light profile keeps the last few turns and the top memories; that
@@ -292,8 +299,11 @@ def regenerate(conn: sqlite3.Connection, user: dict[str, Any], message_id: str) 
     conv = conn.execute("SELECT * FROM conversations WHERE id=?", (original["conversation_id"],)).fetchone()
     companion = conn.execute("SELECT * FROM companions WHERE id=?", (conv["companion_id"],)).fetchone()
     settings = ensure_memory_settings(conn, user["id"])
+    services.expire_memory_proposals(conn, user["id"])
     memories = services.confirmed_memories(conn, user["id"], conv["companion_id"],
                                            retrieval_only=bool(settings["retrieval_enabled"]))
+    if settings["retrieval_enabled"]:
+        memories = memories + services.session_memories(conn, user["id"], conv["companion_id"])
     history = conversation_history(conn, conv["id"])
     info = services.level_info(read_user(conn, user["id"])["xp"])
     new_mid = new_id("msg")
