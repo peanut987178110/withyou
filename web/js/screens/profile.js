@@ -211,6 +211,7 @@ route('memory', async () => {
   const name = state.companion ? state.companion.name : t('chat.companionFallback');
   const items = data.items || [];
   const proposals = data.proposals || [];
+  const sessionItems = data.session_items || [];
 
   return html`
   <div class="screen">
@@ -287,6 +288,17 @@ route('memory', async () => {
         </div>`}
 
       <div class="section-head"><h2>${t('chat.justThisChat')}</h2><span class="meta">${t('memory.notSaved')}</span></div>
+      ${sessionItems.length ? html`
+        <div class="stack mb-12">
+          ${sessionItems.map((s) => html`
+            <div class="memory-card" data-sid="${s.id}">
+              <div class="top">
+                <span class="badge">${t('memory.notSaved')}</span>
+                <span class="tiny">${s.category}</span>
+              </div>
+              <div class="text">${s.text}</div>
+            </div>`)}
+        </div>` : ''}
       <div class="card sunken">
         <p class="card-desc">${t('memory.justChatBody')}</p>
       </div>
@@ -352,7 +364,9 @@ export async function mountMemory(root) {
         }
         await loadSession().catch(() => {});
         toast(decision === 'confirm' ? t('memory.toastRemembered') : t('memory.toastNotSaved'), 'good');
-        if (decision === 'confirm') setTimeout(() => go('memory'), 500);
+        if (decision === 'confirm' || decision === 'session_only') {
+          setTimeout(() => go('memory'), 500);
+        }
       } catch (err) {
         toast(err.display || err.message || t('memory.toastSaveFail'), 'error');
       }
