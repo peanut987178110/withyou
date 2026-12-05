@@ -271,7 +271,7 @@ node e2e/run.mjs            # 默认 http://127.0.0.1:8765，可传 baseUrl
 凡是没有引起跳转 / 请求 / DOM 变化 / toast 的，记为 dead control；
 控制台报错、失败请求也一并计入失败。
 
-当前结果：**119 passed, 0 failed, 0 deadControls, 0 consoleErrors**，
+当前结果：**115 passed, 0 failed, 0 deadControls, 0 consoleErrors**，
 0 失败请求、0 冲突（`/shop` 余额不足会返回 409，所以断言只买得起的那件）。
 
 ### 4. 模拟器端到端（真实触摸 + 真实 IME）
@@ -293,7 +293,7 @@ cd F:/withyou && node e2e/device.mjs
 「失焦收键盘 → 等视口高度连续三帧不变 → scrollIntoView → 采样命中测试」，
 任何一步算出的点若被别的元素挡住，直接报错而不是假绿。
 
-当前结果：**128 passed, 0 failed, 0 consoleErrors, 44 张截图**，
+当前结果：**129 passed, 0 failed, 0 consoleErrors, 44 张截图**，
 报告写在 `e2e/device-report.json`。
 
 这一层里有几条断言专门盯着真实缺陷，不许假绿：

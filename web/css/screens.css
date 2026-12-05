@@ -923,10 +923,15 @@
   position: relative;
   overflow: hidden;
 }
+/* Decorative glyph only. Without this it paints above the in-flow close
+   button (a positioned pseudo-element sorts later), and the top-right corner
+   of the hero swallows every tap — "View benefits" became a dead end. */
 .plus-hero::after {
   content: "✦"; position: absolute; right: -6px; top: 18px;
   font-size: 108px; opacity: .13;
+  pointer-events: none;
 }
+.plus-hero .row { position: relative; z-index: 1; }
 .plus-hero .eyebrow { color: #d8d9ff; }
 .plus-hero h1 {
   font-family: var(--serif); font-weight: 400; font-size: 38px;

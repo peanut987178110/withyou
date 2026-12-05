@@ -702,6 +702,16 @@ try {
   // Pro is sold: the store lists it, and the plan page offers it to anyone
   // not already subscribed.
   await goto(page, 'plus', '.plus-hero');
+  // The decorative ✦ is a positioned pseudo-element, so it used to paint over
+  // the close button: a real tap hit the hero, and "View benefits" became a
+  // dead end. Playwright's click performs the same hit test a finger does.
+  const plusClose = await page.click('.plus-hero [data-go="profile"]', { timeout: 4000 })
+    .then(() => true).catch(() => false);
+  await settle(page, 500);
+  const plusBack = await page.evaluate(() => location.hash);
+  log(plusClose && plusBack === '#/profile',
+    'the benefits page closes with its top-right button', { plusClose, plusBack });
+  await goto(page, 'plus', '.plus-hero');
   const proOffer = await page.evaluate(async () => {
     const sub = await fetch('/api/v1/subscription', {
       headers: { Authorization: 'Bearer ' + localStorage.getItem('wy_token') },

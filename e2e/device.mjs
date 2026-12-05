@@ -830,6 +830,16 @@ await SHOT('23-plus');
 const plans = await COUNT('[data-plan]');
 check(plans >= 2, 'subscription plans listed', { plans });
 
+/* 右上角的 ✦ 装饰曾经盖住关闭按钮：手指点在按钮上，命中的其实是 hero，
+ * "查看权益"进去就出不来。TAP 会做命中测试，被盖住时会当场报错。 */
+await TAP('.plus-hero [data-go="profile"]', 900);
+await c.waitFor(`location.hash === '#/profile'`, 15000);
+check((await HASH()) === '#/profile', 'the benefits page closes with its top-right button',
+  { hash: await HASH() });
+await TAP('[data-go="plus"]', 1100);
+await c.waitFor("document.querySelector('#plus-buy')", 20000);
+await sleep(500);
+
 /* 切到年付再买 */
 await TAP('#plan-yearly', 400);
 const yearlyPressed = await c.evaluate(`document.querySelector('#plan-yearly').getAttribute('aria-pressed')`);
