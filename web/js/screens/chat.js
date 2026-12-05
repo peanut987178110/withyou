@@ -107,13 +107,18 @@ function voiceBubble(note) {
     const h = Math.max(12, Math.min(100, Math.round((Number(p) || 0) * 130)));
     return `<i style="height:${h}%"></i>`;
   }).join('');
-  return `<div class="voice-note" data-note="${note.id}">
+  // Only a real string is speech. Anything else (an object from a future API
+  // shape, a number) would reach the bubble as "[object Object]", so drop it
+  // rather than render a label that looks like a crash.
+  const said = typeof note.transcript === 'string' ? note.transcript.trim() : '';
+  // Use `html` here, not a plain template: `icon()` returns a raw() marker, and
+  // interpolating it into a plain template string yields "[object Object]".
+  return html`<div class="voice-note" data-note="${note.id}">
     <button class="play" type="button" data-note-play="${note.id}" aria-label="${t('voice.notePlay')}">${icon('play')}</button>
-    <span class="track"><span class="peaks" aria-hidden="true">${bars}</span><i class="progress"></i></span>
+    <span class="track"><span class="peaks" aria-hidden="true">${raw(bars)}</span><i class="progress"></i></span>
     <span class="dur">${t('voice.minutesShort', { s: secs })}</span>
     <button class="del" type="button" data-note-del="${note.id}" aria-label="${t('voice.noteDelete')}">${icon('close')}</button>
-  </div>${note.transcript
-    ? `<span class="note-transcript">${escapeText(note.transcript)}</span>` : ''}`;
+  </div>${said ? html`<div class="note-transcript">${escapeText(said)}</div>` : ''}`;
 }
 
 function escapeText(text) {
@@ -608,11 +613,13 @@ function mountChat(root) {
     micBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
     micBtn.classList.toggle('recording', on);
     micBtn.setAttribute('aria-label', on ? t('voice.noteStop') : t('voice.noteRecord'));
+    // `icon()` gives html`` a raw marker; string-interpolating that object is
+    // what printed "[object Object] Mia is an AI" under the composer.
     hint.innerHTML = on
-      ? `${icon('mic')} <span id="rec-elapsed">0:00</span>
+      ? html`${icon('mic')} <span id="rec-elapsed">0:00</span>
          <span id="rec-level" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
          · ${t('voice.noteHeld')}`
-      : `${icon('info')} ${t('chat.aiNote', { name: state.companion ? state.companion.name : '' })}`;
+      : html`${icon('info')} ${t('chat.aiNote', { name: escapeText(state.companion ? state.companion.name : '') })}`;
   };
 
   const tickElapsed = () => {
@@ -680,6 +687,7 @@ function mountChat(root) {
    * and the JSON parser then holds the whole recording as a string.
    */
   async function sendNote(blob, mime, ms, transcript, peaks) {
+    const said = typeof transcript === 'string' ? transcript : '';
     const clientId = (crypto.randomUUID ? crypto.randomUUID() : 'c_' + Date.now() + Math.random());
     const node = document.createElement('div');
     node.className = 'msg me';
@@ -696,7 +704,7 @@ function mountChat(root) {
       const query = new URLSearchParams({
         conversation_id: state.conversationId,
         duration_ms: String(ms),
-        transcript: transcript || '',
+        transcript: said,
         client_message_id: clientId,
       });
       if (peaks && peaks.length) {

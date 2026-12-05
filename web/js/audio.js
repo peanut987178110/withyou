@@ -440,7 +440,11 @@ export async function transcribe(blob, { mime = 'audio/webm', locale = 'en' } = 
   try {
     const b64 = await blobToBase64(blob);
     const data = await api.post('/voice/transcribe', { audio: b64, mime, locale });
-    return (data && data.text) || '';
+    // A future transcription shape may nest the text; anything that is not a
+    // plain string must not become a transcript, or the bubble shows
+    // "[object Object]" as if it were speech.
+    const text = data && data.text;
+    return typeof text === 'string' ? text : '';
   } catch {
     return null;
   }

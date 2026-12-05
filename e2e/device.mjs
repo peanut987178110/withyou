@@ -270,6 +270,45 @@ const chipsAfterUndo = await COUNT('#chat-body .memory-chip');
 check(chipsAfterUndo > 0, 'a new fact is saved after the undo', { chipsAfterUndo });
 await SHOT('08-chat-after-memory');
 
+/* 语音条走真麦克风。设备上没有 ASR，停止后会弹"你说了什么"，
+ * 填一句再发。这里盯的是两件事：录音时底部提示不能被 icon() 的标记污染成
+ * "[object Object]"，气泡里的播放/删除按钮也不能把图标渲染成文本。 */
+await TAP('#composer-mic', 500);
+await sleep(1600);
+const recArmed = await c.evaluate(`document.querySelector('#composer-mic').getAttribute('aria-pressed')`);
+const recHint = await TEXT('#composer-hint');
+check(recArmed === 'true', 'the mic opens on the device', { recHint });
+check(!/\[object Object\]/.test(recHint), 'the recording hint has no [object Object]', { recHint });
+await TAP('#composer-mic', 900);
+const idleHint = await TEXT('#composer-hint');
+check(!/\[object Object\]/.test(idleHint), 'the idle composer hint has no [object Object]', { idleHint });
+let noteAsked = false;
+if (await VISIBLE('#note-transcript')) {
+  noteAsked = true;
+  await TYPE('#note-transcript', 'I recorded this on the phone');
+  await TAP('.sheet-backdrop .btn.accent', 600);
+  await sleep(2800);
+}
+const noteUi = JSON.parse(await c.evaluate(`(() => {
+  const n = [...document.querySelectorAll('.voice-note')].pop();
+  const b = n && n.closest('.bubble');
+  const s = b && b.querySelector('.note-transcript');
+  return JSON.stringify({
+    has: !!n,
+    leaked: /\\[object Object\\]/.test(b ? b.textContent : ''),
+    playText: n ? (n.querySelector('.play') || {}).textContent || '' : '',
+    said: s ? s.textContent : '',
+    saidW: s ? Math.round(s.getBoundingClientRect().width) : 0,
+    bubbleW: b ? Math.round(b.getBoundingClientRect().width) : 0,
+  });
+})()`));
+check(noteUi.has && !noteUi.leaked && noteUi.playText.trim() === '',
+  'the device voice bubble renders icons, not [object Object]', noteUi);
+check(!noteAsked || (noteUi.said === 'I recorded this on the phone'
+  && noteUi.saidW >= noteUi.bubbleW * 0.6),
+  'the device transcript is a full line under the scrubber', noteUi);
+await SHOT('08b-voice-note');
+
 /* 回复上的 Copy / Again / Report */
 const hasActions = await c.evaluate(`(() => {
   const meta = [...document.querySelectorAll('.msg.ai .meta')].pop();

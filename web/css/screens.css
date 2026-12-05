@@ -875,17 +875,21 @@
    bubble so it sits in the same column as text. */
 .voice-note {
   display: flex; align-items: center; gap: 9px;
-  min-width: 168px;
+  min-width: 168px; max-width: 100%;
   padding: 9px 12px 9px 9px;
   border-radius: 18px;
 }
+/* The buttons hold an SVG only. If a stray value ever lands inside one, hide
+   the text instead of letting it wrap character-by-character inside a 30px
+   circle (which once printed "[object Object]" down the side of the bubble). */
 .voice-note .play {
   width: 30px; height: 30px; flex: none; border-radius: 50%;
   border: 0; display: grid; place-items: center;
   background: rgba(255,255,255,.28); color: inherit;
+  overflow: hidden; white-space: nowrap; font-size: 0;
 }
 .voice-note .track {
-  position: relative; flex: 1; height: 24px; border-radius: 2px;
+  position: relative; flex: 1; min-width: 0; height: 24px; border-radius: 2px;
   display: flex; align-items: center; gap: 2px;
 }
 /* The bars are the peaks captured while recording. A flat waveform and one
@@ -898,7 +902,16 @@
   border-radius: 2px; background: rgba(255,255,255,.26); pointer-events: none;
 }
 .voice-note .dur { font-size: 11px; font-variant-numeric: tabular-nums; opacity: .9; }
-.voice-note .del { border: 0; background: none; color: inherit; opacity: .55; padding: 2px; display: grid; place-items: center; }
+.voice-note .del { border: 0; background: none; color: inherit; opacity: .55; padding: 2px; display: grid; place-items: center; overflow: hidden; white-space: nowrap; font-size: 0; }
+/* What the note says, on its own line under the scrubber. A block, not an
+   inline span: inline text next to a flex row can be squeezed into a one-
+   character column by whatever width is left over. */
+.note-transcript {
+  display: block; margin-top: 8px; padding-top: 7px;
+  border-top: 1px solid rgba(35, 33, 58, .1);
+  font-size: 13px; line-height: 1.55;
+  white-space: pre-wrap; word-break: break-word;
+}
 
 /* ------------------------------------------------------------------ plus */
 

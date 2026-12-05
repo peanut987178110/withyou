@@ -724,11 +724,14 @@ try {
   const noteRun = await page.evaluate(async () => {
     const mic = document.querySelector('#composer-mic');
     if (!mic) return { started: false, why: 'no mic button' };
+    const hint = () => (document.querySelector('#composer-hint') || {}).textContent || '';
     mic.click();
     await new Promise((r) => setTimeout(r, 1500));
     const armed = mic.getAttribute('aria-pressed') === 'true';
+    const hintRecording = hint();
     mic.click();
     await new Promise((r) => setTimeout(r, 900));
+    const hintAfterStop = hint();
     const sheet = document.querySelector('.sheet-backdrop');
     const input = document.querySelector('#note-transcript');
     if (input) {
@@ -740,20 +743,41 @@ try {
       : null;
     if (send) send.click();
     await new Promise((r) => setTimeout(r, 3000));
-    return { started: true, armed, askedTranscript: !!input };
+    return {
+      started: true, armed, askedTranscript: !!input, hintRecording, hintAfterStop,
+      leaked: /\[object Object\]/.test(hintRecording + hintAfterStop),
+    };
   });
   log(noteRun.started && noteRun.armed, 'the mic opens and records for real', noteRun);
+  // The composer hint is repainted by a plain innerHTML assignment while
+  // recording; an icon marker interpolated into that string used to print
+  // "[object Object] Mia is an AI, not a real person" under the input.
+  log(!noteRun.leaked, 'the recording hint never prints [object Object]', noteRun);
 
   const noteBubble = await page.evaluate(() => {
     const bubble = document.querySelector('.voice-note');
     if (!bubble) return null;
+    const box = bubble.closest('.bubble');
+    const said = box && box.querySelector('.note-transcript');
     return {
       bars: bubble.querySelectorAll('.peaks i').length,
       duration: (bubble.querySelector('.dur') || {}).textContent || '',
+      leaked: /\[object Object\]/.test((box || {}).textContent || ''),
+      playText: (bubble.querySelector('.play') || {}).textContent || '',
+      transcript: said ? said.textContent : '',
+      // A block transcript spans most of the bubble; an inline one that got
+      // squeezed beside the flex row comes back as a sliver.
+      saidWidth: said ? Math.round(said.getBoundingClientRect().width) : 0,
+      bubbleWidth: box ? Math.round(box.getBoundingClientRect().width) : 0,
     };
   });
   log(!!noteBubble && noteBubble.bars >= 3,
     'the note bubble draws a waveform from the recording', noteBubble);
+  log(!!noteBubble && !noteBubble.leaked && noteBubble.playText.trim() === '',
+    'the voice bubble renders its icons, not [object Object]', noteBubble);
+  log(!!noteBubble && noteBubble.transcript === 'I recorded this out loud'
+      && noteBubble.saidWidth >= noteBubble.bubbleWidth * 0.6,
+    'the transcript is readable text on its own line, not a squeezed column', noteBubble);
 
   const noteAudio = await page.evaluate(async () => {
     const list = await fetch('/api/v1/voice-notes', {
