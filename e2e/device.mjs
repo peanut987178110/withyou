@@ -245,25 +245,30 @@ await sleep(900);
 await SHOT('07-chat-thread');
 check((await TEXT('.chat-head .quota')).includes('left today'), 'quota counter visible');
 
-/* 记忆提议：确认一张卡。
+/* 记忆 v2.4：普通偏好自动保存，芯片可一键撤销。
  *
- * `/memories` 的提议块现在每次进聊天都会重取，所以这里的计数等于"服务端还有几条待定"。
- * 确认之后卡片应该被替换成"confirmed"，而不是原样留着。 */
-const proposals = await COUNT('#chat-body .proposal-card');
-check(proposals > 0, 'memory proposal surfaced on device', { proposals });
-let confirmedPid = null;
-if (proposals > 0) {
-  confirmedPid = await c.evaluate(`document.querySelector('#chat-body .proposal-card').getAttribute('data-pid')`);
-  await TAP('#chat-body .proposal-card [data-pact="confirm"]', 1600);
-  const card = await c.evaluate(`(() => {
-    const n = document.querySelector('.proposal-card[data-pid="${confirmedPid}"]');
-    return n ? n.textContent.replace(/\\s+/g, ' ').trim() : null;
-  })()`);
-  check(/confirmed/i.test(card || ''), 'proposal confirms and shows the result', {
-    card: (card || '').slice(0, 90), toast: (await TOAST()).slice(0, 50),
+ * 撤销爵士那条之后再发一条咖啡偏好，让记忆中心仍有 1 条可断言——
+ * 顺带证明撤销只忘掉一条，不会把后续自动保存一起关掉。 */
+const chips = await COUNT('#chat-body .memory-chip');
+check(chips > 0, 'auto-saved memory shows a chip on device', { chips });
+if (chips > 0) {
+  const chip = (await TEXT('#chat-body .memory-chip')).replace(/\s+/g, ' ').trim();
+  check(/Remembered/i.test(chip), 'the chip names the saved fact', { chip: chip.slice(0, 70) });
+  await TAP('#chat-body .memory-chip [data-undo]', 1600);
+  const undone = (await TEXT('#chat-body .memory-chip')).replace(/\s+/g, ' ').trim();
+  check(/Forgotten/i.test(undone), 'undo forgets the memory on device', {
+    undone: undone.slice(0, 70), toast: (await TOAST()).slice(0, 50),
   });
 }
-await SHOT('08-chat-after-proposal');
+
+await TYPE('#composer-input', 'I love making pour-over coffee.');
+await TAP('#composer-send', 600);
+await c.waitFor(`document.querySelectorAll('.msg.ai').length >= 4
+  && document.querySelectorAll('.msg.generating').length === 0`, 40000);
+await sleep(900);
+const chipsAfterUndo = await COUNT('#chat-body .memory-chip');
+check(chipsAfterUndo > 0, 'a new fact is saved after the undo', { chipsAfterUndo });
+await SHOT('08-chat-after-memory');
 
 /* 回复上的 Copy / Again / Report */
 const hasActions = await c.evaluate(`(() => {
@@ -817,28 +822,43 @@ await c.waitFor("document.querySelector('[data-switch]')", 20000);
 await sleep(700);
 await SHOT('26-memory');
 const memSwitches = await COUNT('[data-switch]');
-check(memSwitches >= 2, 'memory has separate extraction and retrieval switches', { memSwitches });
+check(memSwitches >= 3, 'memory has three independent switches on device', { memSwitches });
 const extBefore = await c.evaluate(`document.querySelector('[data-switch="extraction_enabled"]').getAttribute('aria-checked')`);
 await TAP('[data-switch="extraction_enabled"]', 1300);
 const extAfter = await c.evaluate(`document.querySelector('[data-switch="extraction_enabled"]').getAttribute('aria-checked')`);
 check(extBefore !== extAfter, 'extraction switch toggles on device', { extBefore, extAfter });
 /* 复原，避免影响后续。等够时间：第一次的响应还没回来就点第二次会撞上 409。 */
-await sleep(600);
+await sleep(900);
 await TAP('[data-switch="extraction_enabled"]', 1600);
 const extBack = await c.evaluate(`document.querySelector('[data-switch="extraction_enabled"]').getAttribute('aria-checked')`);
 check(extBack === extBefore, 'extraction switch toggles back', {
   extBack, toast: (await TOAST()).slice(0, 60),
 });
 
-/* 聊天里确认过的那条记忆要出现在"已确认"里 —— 按 id 核对，而不是数卡片数量
- * （页面上还有"待确认"的卡片，`not(.pending)` 这种选择器很脆弱）。 */
-const confirmedCard = confirmedPid ? await c.evaluate(`(() => {
+/* "保存前先问我"是新开关：默认关（自动保存），能开、能关。 */
+const askBefore = await c.evaluate(`document.querySelector('[data-switch="confirm_mode"]').getAttribute('aria-checked')`);
+check(askBefore === 'false', 'auto-save is the default on device', { askBefore });
+await TAP('[data-switch="confirm_mode"]', 1400);
+const askAfter = await c.evaluate(`document.querySelector('[data-switch="confirm_mode"]').getAttribute('aria-checked')`);
+check(askAfter === 'true', 'ask-first switch turns on', {
+  askAfter, toast: (await TOAST()).slice(0, 60),
+});
+await sleep(900);
+await TAP('[data-switch="confirm_mode"]', 1600);
+const askBack = await c.evaluate(`document.querySelector('[data-switch="confirm_mode"]').getAttribute('aria-checked')`);
+check(askBack === 'false', 'ask-first switch turns back off', {
+  askBack, toast: (await TOAST()).slice(0, 60),
+});
+
+/* 聊天里自动保存的那条记忆要出现在"已确认"里。
+ * 自动保存与用户确认都写 memories.status=confirmed，所以按卡片存在断言即可。 */
+const savedCard = await c.evaluate(`(() => {
   const n = document.querySelector('.memory-card[data-mid]');
   return n ? n.textContent.replace(/\\s+/g, ' ').trim().slice(0, 90) : null;
-})()`) : null;
+})()`);
 const memCount = await COUNT('.memory-card[data-mid]');
-check(memCount >= 1, 'the confirmed memory from chat is in the memory center', {
-  memCount, sample: confirmedCard, confirmedPid,
+check(memCount >= 1, 'the auto-saved memory from chat is in the memory center', {
+  memCount, sample: savedCard,
 });
 
 /* ================================================================ privacy */

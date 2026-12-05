@@ -230,7 +230,7 @@ APK 里带着 Python 3.12（Chaquopy），启动时在**进程内**起 uvicorn�
 
 ```bash
 cd F:/withyou/backend && python -m pytest -q
-# 131 passed
+# 141 passed
 ```
 
 `tests/test_voice.py` 覆盖 T1/T2/T3/T4 的全部规则条目（R-4.1 ~ R-4.8），
@@ -249,7 +249,7 @@ node e2e/i18n-check.mjs
 客户端能产出的每一个错误码**都有 `apiError.<CODE>` 译文。缺键不会崩（`t()` 退化成
 英文），所以它只会悄悄退回英文——正因如此才要断言。
 
-当前结果：**I18N OK — 10 locales, 767 keys, 31 error codes**。
+当前结果：**I18N OK — 10 locales, 776 keys, 31 error codes**。
 
 另有一个不属于测试套件的检查：
 
@@ -271,7 +271,7 @@ node e2e/run.mjs            # 默认 http://127.0.0.1:8765，可传 baseUrl
 凡是没有引起跳转 / 请求 / DOM 变化 / toast 的，记为 dead control；
 控制台报错、失败请求也一并计入失败。
 
-当前结果：**110 passed, 0 failed, 0 deadControls, 0 consoleErrors**，
+当前结果：**114 passed, 0 failed, 0 deadControls, 0 consoleErrors**，
 0 失败请求、0 冲突（`/shop` 余额不足会返回 409，所以断言只买得起的那件）。
 
 ### 4. 模拟器端到端（真实触摸 + 真实 IME）
@@ -293,7 +293,7 @@ cd F:/withyou && node e2e/device.mjs
 「失焦收键盘 → 等视口高度连续三帧不变 → scrollIntoView → 采样命中测试」，
 任何一步算出的点若被别的元素挡住，直接报错而不是假绿。
 
-当前结果：**118 passed, 0 failed, 0 consoleErrors, 43 张截图**，
+当前结果：**123 passed, 0 failed, 0 consoleErrors, 43 张截图**，
 报告写在 `e2e/device-report.json`。
 
 这一层里有几条断言专门盯着真实缺陷，不许假绿：
