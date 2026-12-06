@@ -148,7 +148,12 @@
 .portrait-stage {
   height: 258px;
   border-radius: 24px;
-  background: linear-gradient(150deg, #f6e3d4 0%, #e8d6e2 45%, #b9c1f5 100%);
+  /* The background is part of the avatar, so the stage reads the same three
+     variables the portrait does. Hard-coding this gradient is why changing
+     "背景" only repainted the 30px swatch thumbnails and left the big preview
+     looking identical. */
+  background: linear-gradient(150deg,
+    var(--bg-a, #f6e3d4) 0%, var(--bg-b, #e8d6e2) 45%, var(--bg-c, #b9c1f5) 100%);
   position: relative;
   overflow: hidden;
   margin: 18px 0 20px;

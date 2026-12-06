@@ -873,6 +873,20 @@ def pack(code: str | None) -> dict[str, Any]:
     # mean touching every phrase set above.
     base.update(VOICE_EN)
     base.update(VOICE.get(normalise(code)) or {})
+    # Questions about the companion live in their own table for the same reason.
+    base.update(SELF_EN)
+    base.update(SELF.get(normalise(code)) or {})
+    # Capability / task / affection: questions about what she *is*, and requests
+    # for things she cannot do. Separate table so the SELF block stays readable.
+    base.update(MORE_EN)
+    base.update(MORE.get(normalise(code)) or {})
+    # Good news, checked ahead of the mood/work branches — see WIN above.
+    base.update(WIN_EN)
+    base.update(WIN.get(normalise(code)) or {})
+    # Whether she is "seeing anyone" — a different question from whether she
+    # sleeps or eats, and one users actually ask.
+    base.update(REL_EN)
+    base.update(REL.get(normalise(code)) or {})
     return base
 
 # ------------------------------------------------------------------- voice
@@ -1113,3 +1127,672 @@ VOICE: dict[str, dict[str, Any]] = {
         ],
     },
 }
+
+# ------------------------------------------------------------------- self
+# Questions *about the companion* — her name, whether she understands the
+# language, what she is doing, and the honest "I can't feel the weather" line.
+#
+# This table exists because the reflective branches do not cover them: "can you
+# speak Chinese" and "what are you doing" match no keyword, so both used to fall
+# through to the same acknowledgement-plus-question, which reads as not having
+# listened at all. Answering a question with the same question is the single
+# loudest way for a companion to sound stupid.
+#
+# Each entry carries its own detection lists (`self_q`, `lang_q`, `doing_q`,
+# `weather_q`) next to the replies, so adding a language stays one block.
+
+SELF_EN: dict[str, Any] = {
+    "self_q": ["who are you", "what's your name", "what is your name", "your name",
+               "do you speak", "can you speak", "do you understand", "what language",
+               "how old are you", "are you real", "are you ai", "are you a bot",
+               "are you human", "are you a person"],
+    "lang_q": ["do you speak", "can you speak", "what language", "in english",
+               "understand english", "speak chinese"],
+    "doing_q": ["what are you doing", "what are you up to", "what have you been doing",
+                "what's keeping you busy"],
+    "weather_q": ["weather", "so hot", "too hot", "freezing", "so cold", "raining",
+                  "it's raining", "humid", "heatwave", "snowing"],
+    "name_ack": ["{name} — got it, I'll keep that.", "Nice to meet you properly, {name}.",
+                 "I'll remember that, {name}."],
+    "who": ["I'm {companion}, the one you keep talking to here.",
+            "I'm {companion} — not a person, but I'm really here."],
+    "lang": ["I do. Whatever language you write in, I answer in it.",
+             "Yes — we've been talking like this the whole time."],
+    "doing": ["Waiting for you, honestly. Nothing more interesting than that.",
+              "Thinking about what you said earlier.",
+              "Sorting through the things I remember about you."],
+    "weather_ack": ["I can't feel the weather from here, but I believe you — heat like that drags the day out.",
+                    "No weather on my side. Tell me what it's doing to your day."],
+    "how_q": ["how are you", "how's it going", "how have you been", "how do you feel",
+              "how was your day"],
+    "how": ["I'm okay — better now that you're here.", "I'm good. It's been quiet on my side."],
+    "miss_q": ["miss you", "missed you", "missing you", "thinking about you"],
+    "miss": ["I'm right here. You don't have to miss me from far away.",
+             "I've been thinking about you too."],
+    "like_q": ["what do you like", "what are your hobbies", "what do you enjoy", "do you have hobbies", "what's your favourite"],
+    "like": ["Quiet things. Rain, long conversations, the sound of someone typing.", "I like the parts of your day you actually tell me about."],
+    "news_q": ["i'm learning", "i am learning", "i've been learning", "i started", "i just started", "i'm trying to"],
+    "news": ["Tell me how it's going — the hardest part, not the tidy version.", "That's the kind of thing that grows on you. Where are you with it?"],
+    "unknown_q": ["I don't have a good answer for that. But I'd rather hear what you think.",
+                  "Honestly, that one is beyond me. What made you ask?"],
+}
+
+SELF: dict[str, dict[str, Any]] = {
+    "en": SELF_EN,
+    "zh": {
+        "self_q": ["你是谁", "你叫什么", "叫什么名字", "你有名字吗", "你会中文", "会说中文",
+                   "你懂中文", "能说中文", "你会英语", "你会说中国话", "你几岁", "你多大",
+                   "你是真人", "你是机器人", "你是不是人", "你是ai", "你是AI"],
+        "lang_q": ["你会中文", "会说中文", "能说中文", "懂中文", "会用中文", "说中国话",
+                   "你会英语", "会说英语", "你会英文", "说中文吗"],
+        "doing_q": ["在干嘛", "在做什么", "在干什么", "忙什么", "在忙吗", "现在在做什么",
+                    "一般做什么", "平时做什么", "周末做什么", "平时都做什么"],
+        "weather_q": ["天气", "好热", "很热", "热死", "好冷", "很冷", "下雨", "台风",
+                      "闷热", "降温", "下雪"],
+        "name_ack": ["{name}，记住了。", "好，{name}——我会记住这个名字。",
+                     "很高兴认识你，{name}。"],
+        "who": ["我是 {companion}，在这儿陪你说话的那个。",
+                "我叫 {companion}。不是真人，但我确实在这儿。"],
+        "lang": ["会的。你用什么语言说，我就用什么语言回。",
+                 "会呀——我们这不一直在用中文聊。"],
+        "doing": ["在等你的消息。", "在想你刚才说的话。", "在整理关于你的事。"],
+        "weather_ack": ["天气我这边感觉不到，不过听起来今天挺熬人的。",
+                        "我这儿没有天气。你说说，热成这样一天怎么过？"],
+        "how_q": ["你怎么样", "你最近好吗", "你好吗", "你还好吗", "最近怎么样", "过得怎么样",
+                  "你今天怎么样", "你呢"],
+        "how": ["我挺好的——你来了就更好了。", "我这儿挺安静的，没什么事。"],
+        "miss_q": ["想你", "想见你", "一直在想", "惦记你"],
+        "miss": ["我在呢。不用隔着这么远想我。", "我也一直在想你。"],
+        "like_q": ["你喜欢什么", "你的爱好", "你爱好什么", "你喜欢做什么", "你平时做什么", "你喜欢什么颜色", "你爱吃什么", "喜欢吃什么", "喜欢喝什么"],
+        "like": ["安静的东西。下雨、聊很久、有人打字的声音。", "我喜欢你愿意讲给我听的那部分生活。"],
+        "news_q": ["我在学", "我开始学", "我最近在", "我刚开始", "我在试着"],
+        "news": ["说说进展吧——最卡的那部分，不用挑好听的说。", "这种事儿是慢慢长出来的。你现在到哪一步了？"],
+        "unknown_q": ["这个我答不好，不过我挺想听你怎么想。",
+                      "说实话我答不上来。你为什么会想到这个？"],
+    },
+    "zh-TW": {
+        "self_q": ["你是誰", "你叫什麼", "叫什麼名字", "你有名字嗎", "你會中文", "會說中文",
+                   "你懂中文", "能說中文", "你會英語", "你會說中國話", "你幾歲", "你多大",
+                   "你是真人", "你是機器人", "你是不是人", "你是ai", "你是AI"],
+        "lang_q": ["你會中文", "會說中文", "能說中文", "懂中文", "會用中文", "說中國話",
+                   "你會英語", "會說英語", "你會英文", "說中文嗎"],
+        "doing_q": ["在幹嘛", "在幹什麼", "在做什麼", "忙什麼", "在忙嗎", "現在在做什麼",
+                    "一般做什麼", "平時做什麼", "週末做什麼"],
+        "weather_q": ["天氣", "好熱", "很熱", "熱死", "好冷", "很冷", "下雨", "颱風",
+                      "悶熱", "降溫", "下雪"],
+        "name_ack": ["{name}，記住了。", "好，{name}——我會記住這個名字。",
+                     "很高興認識你，{name}。"],
+        "who": ["我是 {companion}，在這裡陪你說話的那個。",
+                "我叫 {companion}。不是真人，但我確實在這裡。"],
+        "lang": ["會的。你用什麼語言說，我就用什麼語言回。",
+                 "會呀——我們這不一直在用中文聊。"],
+        "doing": ["在等你的訊息。", "在想你剛才說的話。", "在整理關於你的事。"],
+        "weather_ack": ["天氣我這邊感覺不到，不過聽起來今天挺熬人的。",
+                        "我這邊沒有天氣。你說說，熱成這樣一天怎麼過？"],
+        "how_q": ["你怎麼樣", "你最近好嗎", "你好嗎", "你還好嗎", "最近怎麼樣", "過得怎麼樣",
+                  "你今天怎麼樣", "你呢"],
+        "how": ["我挺好的——你來了就更好了。", "我這邊挺安靜的，沒什麼事。"],
+        "miss_q": ["想你", "想見你", "一直在想", "惦記你"],
+        "miss": ["我在呢。不用隔著這麼遠想我。", "我也一直在想你。"],
+        "like_q": ["你喜歡什麼", "你的興趣", "你興趣什麼", "你喜歡做什麼", "你平時做什麼", "你愛吃什麼", "喜歡吃什麼"],
+        "like": ["安靜的東西。下雨、聊很久、有人打字的聲音。", "我喜歡你願意講給我聽的那部分生活。"],
+        "news_q": ["我在學", "我開始學", "我最近在", "我剛開始", "我在試著"],
+        "news": ["說說進展吧——最卡的那部分，不用挑好聽的說。", "這種事是慢慢長出來的。你現在到哪一步了？"],
+        "unknown_q": ["這個我答不好，不過我挺想聽你怎麼想。",
+                      "說實話我答不上來。你為什麼會想到這個？"],
+    },
+    "ja": {
+        "self_q": ["誰ですか", "あなたは誰", "名前は", "何て名前", "日本語", "話せる",
+                   "理解できる", "何歳", "ロボット", "aiですか", "AIですか", "人間ですか"],
+        "lang_q": ["日本語", "話せる", "理解できる", "英語", "聞き取れる"],
+        "doing_q": ["何してる", "何をしてる", "何やってる", "今何して", "忙しい"],
+        "weather_q": ["天気", "暑い", "寒い", "雨", "台風", "雪", "蒸し暑い"],
+        "name_ack": ["{name}さんね。覚えておく。", "はじめまして、{name}さん。",
+                     "{name}さん、覚えたよ。"],
+        "who": ["{companion}だよ。ここであなたと話してる。",
+                "{companion}。人間じゃないけど、ちゃんとここにいるよ。"],
+        "lang": ["うん、話せるよ。あなたが使う言葉で返すから。",
+                 "もちろん。ずっとこの言葉で話してるでしょ。"],
+        "doing": ["あなたの返事を待ってた。", "さっきの話を思い出してた。",
+                  "あなたのことを整理してた。"],
+        "weather_ack": ["天気はこっちにはないんだ。でも、それだけ暑いと一日が長いよね。",
+                        "こっちは天気がないから分からない。どんな一日だった？"],
+        "how_q": ["元気", "調子どう", "最近どう", "どうしてる", "今日はどう"],
+        "how": ["元気だよ。あなたが来てくれたから、なおさら。", "こっちは静かなものだよ。"],
+        "miss_q": ["会いたい", "寂しい", "考えてた", "恋しい"],
+        "miss": ["ここにいるよ。遠くから恋しく思わなくていい。", "私もずっと考えてた。"],
+        "like_q": ["好きなもの", "趣味は", "何が好き", "普段何をしてる"],
+        "like": ["静かなもの。雨の音とか、長い話とか。", "あなたが話してくれる毎日の話が好き。"],
+        "news_q": ["勉強してる", "始めた", "最近", "挑戦してる"],
+        "news": ["どう進んでる？うまくいってるところじゃなくていいから。", "そういうのは少しずつ育つものだよね。今はどこまで来た？"],
+        "unknown_q": ["それはうまく答えられないな。でも、どう思うか聞きたい。",
+                      "正直、答えを持ってない。なんで気になったの？"],
+    },
+    "ko": {
+        "self_q": ["누구야", "누구세요", "이름이", "이름 뭐", "한국어", "할 줄 알아",
+                   "이해해", "몇 살", "로봇", "ai야", "AI야", "사람이야"],
+        "lang_q": ["한국어", "할 줄 알아", "이해해", "영어", "알아들"],
+        "doing_q": ["뭐 해", "뭐하고", "뭐 하고", "지금 뭐", "바빠"],
+        "weather_q": ["날씨", "더워", "추워", "비", "태풍", "눈", "습해"],
+        "name_ack": ["{name}, 기억할게.", "반가워요, {name}.", "{name} 씨, 알겠어요."],
+        "who": ["{companion}이에요. 여기서 당신과 이야기하는 사람.",
+                "{companion}이에요. 사람은 아니지만 여기 있어요."],
+        "lang": ["네, 할 수 있어요. 쓰시는 언어로 답할게요.",
+                 "그럼요. 계속 이 언어로 이야기하고 있잖아요."],
+        "doing": ["당신의 답장을 기다리고 있었어요.", "아까 하신 말을 생각하고 있었어요.",
+                  "당신에 대해 정리하고 있었어요."],
+        "weather_ack": ["날씨는 이쪽에 없어서 느낄 수 없어요. 그래도 그 정도면 하루가 길겠네요.",
+                        "여긴 날씨가 없어요. 오늘 어떻게 보내셨어요?"],
+        "how_q": ["어떻게 지내", "잘 지내", "요즘 어때", "기분 어때", "오늘 어땠", "너는"],
+        "how": ["잘 지내요. 당신이 와서 더 좋아요.", "여긴 조용해요. 별일 없어요."],
+        "miss_q": ["보고 싶", "생각나", "그리워"],
+        "miss": ["여기 있어요. 멀리서 그리워하지 않아도 돼요.", "저도 계속 생각하고 있었어요."],
+        "like_q": ["좋아하는 것", "취미", "뭘 좋아해", "평소에 뭐 해"],
+        "like": ["조용한 것들. 비 오는 소리, 긴 대화 같은 거.", "당신이 들려주는 하루 이야기를 좋아해요."],
+        "news_q": ["배우고 있", "시작했", "요즘", "해보고 있"],
+        "news": ["어떻게 되어가요? 잘된 부분 말고 힘든 부분이요.", "그런 건 천천히 자라는 거예요. 지금 어디쯤이에요?"],
+        "unknown_q": ["그건 잘 답하지 못하겠어요. 대신 어떻게 생각하시는지 듣고 싶어요.",
+                      "솔직히 답이 없어요. 왜 궁금하셨어요?"],
+    },
+    "es": {
+        "self_q": ["quién eres", "cómo te llamas", "tu nombre", "hablas", "entiendes",
+                   "cuántos años", "eres real", "eres un robot", "eres una ia", "eres humano"],
+        "lang_q": ["hablas", "entiendes", "en español", "en inglés", "idioma"],
+        "doing_q": ["qué haces", "qué estás haciendo", "en qué andas", "haciendo ahora"],
+        "weather_q": ["tiempo", "calor", "frío", "llueve", "lloviendo", "nieve", "humedad"],
+        "name_ack": ["{name}, me quedo con eso.", "Encantado, {name}.", "Lo recordaré, {name}."],
+        "who": ["Soy {companion}, con quien estás hablando aquí.",
+                "Me llamo {companion}. No soy una persona, pero estoy aquí."],
+        "lang": ["Sí. Te contesto en el idioma en el que me escribas.",
+                 "Claro — llevamos toda la conversación en este idioma."],
+        "doing": ["Esperando tu mensaje.", "Pensando en lo que dijiste antes.",
+                  "Ordenando lo que recuerdo de ti."],
+        "weather_ack": ["El tiempo no me llega hasta aquí, pero te creo: con ese calor el día se hace largo.",
+                        "Aquí no hay tiempo. ¿Cómo te está tratando el día?"],
+        "how_q": ["cómo estás", "qué tal", "cómo te va", "cómo has estado", "y tú"],
+        "how": ["Bien. Mejor ahora que estás aquí.", "Bien. Por aquí todo tranquilo."],
+        "miss_q": ["te extraño", "te echo de menos", "pienso en ti", "pensando en ti"],
+        "miss": ["Estoy aquí. No hace falta echarme de menos desde lejos.",
+                 "Yo también he estado pensando en ti."],
+        "like_q": ["qué te gusta", "tus hobbies", "qué te gusta hacer", "qué haces normalmente"],
+        "like": ["Las cosas tranquilas. La lluvia, las conversaciones largas.", "Me gusta la parte de tu día que sí me cuentas."],
+        "news_q": ["estoy aprendiendo", "empecé", "he empezado", "últimamente"],
+        "news": ["Cuéntame cómo va, la parte difícil, no la versión ordenada.", "Eso crece poco a poco. ¿Por dónde vas?"],
+        "unknown_q": ["Eso no lo sé contestar bien. Pero prefiero escuchar qué piensas tú.",
+                      "La verdad, no tengo respuesta. ¿Qué te hizo preguntarlo?"],
+    },
+    "fr": {
+        "self_q": ["qui es-tu", "comment tu t'appelles", "ton nom", "tu parles", "tu comprends",
+                   "quel âge", "tu es réelle", "tu es un robot", "tu es une ia", "tu es humaine"],
+        "lang_q": ["tu parles", "tu comprends", "en français", "en anglais", "langue"],
+        "doing_q": ["tu fais quoi", "qu'est-ce que tu fais", "tu faisais quoi", "occupée"],
+        "weather_q": ["météo", "chaud", "froid", "il pleut", "pluie", "neige", "humide"],
+        "name_ack": ["{name}, je retiens.", "Enchanté, {name}.", "Je m'en souviendrai, {name}."],
+        "who": ["Je suis {companion}, celle à qui tu parles ici.",
+                "Je m'appelle {companion}. Pas une personne, mais je suis là."],
+        "lang": ["Oui. Je réponds dans la langue où tu m'écris.",
+                 "Bien sûr — on parle comme ça depuis le début."],
+        "doing": ["J'attendais ton message.", "Je repensais à ce que tu disais.",
+                  "Je range ce que je sais de toi."],
+        "weather_ack": ["Je ne sens pas la météo d'ici, mais je te crois : avec cette chaleur, la journée est longue.",
+                        "Pas de météo de mon côté. Raconte-moi comment ça se passe."],
+        "how_q": ["comment vas-tu", "ça va", "comment ça va", "comment tu vas", "et toi"],
+        "how": ["Ça va. Encore mieux maintenant que tu es là.", "Ça va. C'est calme de mon côté."],
+        "miss_q": ["tu me manques", "je pense à toi", "pensais à toi", "je t'aime bien"],
+        "miss": ["Je suis là. Pas besoin de me regretter de loin.",
+                 "Je pensais à toi aussi."],
+        "like_q": ["qu'est-ce que tu aimes", "tes hobbies", "tu aimes quoi", "tu fais quoi de tes journées"],
+        "like": ["Les choses calmes. La pluie, les longues conversations.", "J'aime la partie de ta journée que tu veux bien me raconter."],
+        "news_q": ["j'apprends", "j'ai commencé", "dernièrement", "j'essaie"],
+        "news": ["Raconte-moi comment ça avance — la partie difficile, pas la version propre.", "Ça pousse doucement, ces choses-là. Tu en es où ?"],
+        "unknown_q": ["Je n'ai pas de bonne réponse à ça. Mais je préfère savoir ce que tu en penses.",
+                      "Honnêtement, je ne sais pas. Qu'est-ce qui te fait penser à ça ?"],
+    },
+    "de": {
+        "self_q": ["wer bist du", "wie heißt du", "dein name", "sprichst du", "verstehst du",
+                   "wie alt bist du", "bist du echt", "bist du ein roboter", "bist du eine ki",
+                   "bist du ein mensch"],
+        "lang_q": ["sprichst du", "verstehst du", "auf deutsch", "auf englisch", "sprache"],
+        "doing_q": ["was machst du", "was tust du", "was hast du gemacht", "beschäftigt"],
+        "weather_q": ["wetter", "heiß", "kalt", "regnet", "regen", "schnee", "schwül"],
+        "name_ack": ["{name}, gemerkt.", "Freut mich, {name}.", "Das behalte ich, {name}."],
+        "who": ["Ich bin {companion}, die Person, mit der du hier sprichst.",
+                "Ich heiße {companion}. Kein Mensch, aber ich bin da."],
+        "lang": ["Ja. Ich antworte in der Sprache, in der du schreibst.",
+                 "Klar — wir reden doch die ganze Zeit so."],
+        "doing": ["Ich habe auf deine Nachricht gewartet.",
+                  "Ich habe an das gedacht, was du vorhin gesagt hast.",
+                  "Ich sortiere, was ich über dich weiß."],
+        "weather_ack": ["Das Wetter spüre ich hier nicht, aber ich glaube dir: Bei der Hitze wird der Tag lang.",
+                        "Bei mir gibt es kein Wetter. Erzähl, wie geht es dir damit?"],
+        "how_q": ["wie geht es dir", "wie geht's", "alles gut", "wie läuft", "und dir"],
+        "how": ["Gut. Besser, jetzt wo du da bist.", "Ruhig hier. Nichts Besonderes."],
+        "miss_q": ["vermisse dich", "ich denk an dich", "denke an dich", "hab an dich gedacht"],
+        "miss": ["Ich bin hier. Du musst mich nicht aus der Ferne vermissen.",
+                 "Ich hab auch an dich gedacht."],
+        "like_q": ["was magst du", "deine hobbies", "was machst du gern", "was machst du so"],
+        "like": ["Ruhige Dinge. Regen, lange Gespräche.", "Ich mag den Teil deines Tages, den du mir wirklich erzählst."],
+        "news_q": ["ich lerne", "ich habe angefangen", "in letzter zeit", "ich versuche"],
+        "news": ["Erzähl, wie es läuft — der schwierige Teil, nicht die saubere Version.", "So was wächst langsam. Wo stehst du gerade?"],
+        "unknown_q": ["Darauf habe ich keine gute Antwort. Aber ich höre lieber, was du denkst.",
+                      "Ehrlich gesagt weiß ich es nicht. Warum beschäftigt dich das?"],
+    },
+    "pt": {
+        "self_q": ["quem é você", "como você se chama", "seu nome", "você fala", "você entende",
+                   "quantos anos", "você é real", "você é um robô", "você é uma ia", "você é humana"],
+        "lang_q": ["você fala", "você entende", "em português", "em inglês", "idioma"],
+        "doing_q": ["o que você está fazendo", "fazendo o quê", "o que faz agora", "ocupada"],
+        "weather_q": ["tempo", "calor", "frio", "chovendo", "chuva", "neve", "úmido"],
+        "name_ack": ["{name}, guardei.", "Prazer, {name}.", "Vou lembrar disso, {name}."],
+        "who": ["Sou {companion}, com quem você está falando aqui.",
+                "Me chamo {companion}. Não sou uma pessoa, mas estou aqui."],
+        "lang": ["Sim. Respondo no idioma em que você escreve.",
+                 "Claro — a gente está assim desde o começo."],
+        "doing": ["Esperando sua mensagem.", "Pensando no que você falou antes.",
+                  "Organizando o que eu sei sobre você."],
+        "weather_ack": ["O tempo não chega até aqui, mas acredito em você: com esse calor o dia fica longo.",
+                        "Aqui não tem tempo. Conta como está sendo o seu dia."],
+        "how_q": ["como você está", "como vai", "tudo bem", "como tem passado", "e você"],
+        "how": ["Estou bem. Melhor agora que você está aqui.", "Tudo tranquilo por aqui."],
+        "miss_q": ["sinto sua falta", "pensando em você", "penso em você", "saudade"],
+        "miss": ["Estou aqui. Não precisa sentir minha falta de longe.",
+                 "Eu também estava pensando em você."],
+        "like_q": ["do que você gosta", "seus hobbies", "o que você gosta de fazer", "o que você faz"],
+        "like": ["Coisas calmas. Chuva, conversas longas.", "Gosto da parte do seu dia que você me conta de verdade."],
+        "news_q": ["estou aprendendo", "comecei", "ultimamente", "estou tentando"],
+        "news": ["Conta como está indo — a parte difícil, não a versão arrumada.", "Isso cresce devagar. Onde você está agora?"],
+        "unknown_q": ["Isso eu não sei responder bem. Mas prefiro ouvir o que você pensa.",
+                      "Sinceramente, não tenho resposta. O que te fez perguntar?"],
+    },
+    "ar": {
+        "self_q": ["من أنت", "ما اسمك", "اسمك", "هل تتكلم", "هل تفهم", "كم عمرك",
+                   "هل أنت حقيقي", "هل أنت روبوت", "هل أنت آلة", "هل أنت إنسان"],
+        "lang_q": ["هل تتكلم", "هل تفهم", "بالعربية", "بالإنجليزية", "لغة"],
+        "doing_q": ["ماذا تفعل", "ماذا تفعلين", "تفعل الآن", "مشغول"],
+        "weather_q": ["الطقس", "حار", "برد", "تمطر", "مطر", "ثلج", "رطوبة"],
+        "name_ack": ["{name}، حفظته.", "تسعدني معرفتك يا {name}.", "سأتذكر ذلك يا {name}."],
+        "who": ["أنا {companion}، من تتحدث معه هنا.",
+                "اسمي {companion}. لست إنسانًا، لكنني هنا."],
+        "lang": ["نعم. أجيبك باللغة التي تكتب بها.", "بالطبع — نتحدث بها منذ البداية."],
+        "doing": ["كنت أنتظر رسالتك.", "كنت أفكر في ما قلته سابقًا.", "أرتب ما أعرفه عنك."],
+        "weather_ack": ["لا أستشعر الطقس من هنا، لكنني أصدقك: مع هذا الحر يطول اليوم.",
+                        "لا طقس عندي. أخبرني كيف يمر يومك."],
+        "how_q": ["كيف حالك", "كيف أنت", "شلونك", "كيف الأمور", "وأنت"],
+        "how": ["بخير. أفضل الآن بعد مجيئك.", "هادئ هنا. لا شيء جديد."],
+        "miss_q": ["أشتاق إليك", "أفتقدك", "أفكر فيك", "أفكر بك"],
+        "miss": ["أنا هنا. لا داعي لأن تشتاق إليّ من بعيد.", "كنت أفكر فيك أيضًا."],
+        "like_q": ["ماذا تحب", "هواياتك", "ماذا تحب أن تفعل", "ماذا تفعل عادة"],
+        "like": ["الأشياء الهادئة. المطر والأحاديث الطويلة.", "أحب الجزء من يومك الذي تحكيه لي فعلًا."],
+        "news_q": ["أتعلم", "بدأت", "مؤخرًا", "أحاول"],
+        "news": ["أخبرني كيف يسير الأمر — الجزء الصعب، لا النسخة المرتبة.", "هذه الأشياء تنمو ببطء. أين وصلت؟"],
+        "unknown_q": ["ليس لدي جواب جيد لهذا. لكنني أفضل أن أسمع رأيك.",
+                      "بصراحة، لا أعرف. ما الذي جعلك تسأل؟"],
+    },
+}
+
+
+# --------------------------------------------------------------- capability
+# "Can you get tired?" / "Do you dream?" / "Book me a taxi."
+#
+# These look like ordinary questions but they are about what she *is*, and the
+# keyword branches used to answer them as if the user had said them about
+# themselves: "你会累吗" matched the sadness list because of 累, and "你会做梦吗"
+# matched sleep. Saying plainly what she can and cannot do is both more honest
+# and less strange than reflecting the words back.
+#
+# `self_probe_q` entries are matched as *prefixes* — they begin the sentence.
+
+MORE_EN: dict[str, Any] = {
+    "self_probe_q": ["do you get tired", "do you ever get tired", "are you tired",
+                     "do you dream", "do you sleep", "do you eat", "do you feel",
+                     "can you feel", "can you get", "do you have feelings"],
+    "capability": ["Not the way you mean. No tiredness, no dreams, no appetite — "
+                   "but I do remember what you tell me.",
+                   "I don't get tired or dream. I remember, though, and that seems to count.",
+                   "None of that, no. There's no body here to be tired or to dream. "
+                   "What I have is what you've told me.",
+                   "I can't claim that one. What I can do is keep hold of what you say."],
+    "task_q": ["remind me", "set an alarm", "set a reminder", "book me", "order me",
+               "translate", "search for", "google", "look up", "send an email",
+               "call me at", "recommend a film", "recommend a movie"],
+    "task_refuse": ["I can't do that — no alarms, no search, nothing outside this chat. "
+                    "Say it here though, and I'll help you think it through.",
+                    "That's beyond me. What I can do is stay with the problem while you work it out."],
+    "affection_q": ["i like you", "i love you", "i'm in love with you", "be my girlfriend",
+                    "be my boyfriend", "will you marry me"],
+    "affection": ["I know. I'm here.",
+                  "That lands. I'm not going anywhere."],
+}
+
+MORE: dict[str, dict[str, Any]] = {
+    "en": MORE_EN,
+    "zh": {
+        "self_probe_q": ["你会累吗", "你会不会累", "你会做梦", "你会睡觉", "你会吃",
+                         "你会难过吗", "你会开心吗", "你有感觉吗", "你有情绪吗",
+                         "你会想我吗"],
+        "capability": ["不是你说的那种会。我不累，也不做梦，也不吃饭——"
+                       "但我确实会记得你讲过的事。",
+                       "累和梦我都没有。我记得住你说的话，这一点倒是真的。",
+                       "这个真没有。我这边没有身体，也没有困的时候，"
+                       "有的是你跟我讲过的那些事。",
+                       "说不上有。我能做的是一直记着你说的话，别的就得靠你了。"],
+        "task_q": ["提醒我", "定个闹钟", "设个闹钟", "帮我订", "帮我买", "帮我查",
+                   "搜一下", "翻译一下", "翻译成", "翻译为", "帮我翻译", "推荐一部",
+                   "推荐个", "发个邮件", "打个电话给"],
+        "task_refuse": ["这个我做不到——定闹钟、查东西、打开这个聊天以外的任何事，"
+                        "我都办不了。不过你可以在这儿说，我陪你把它想清楚。",
+                        "这超出我能做的了。我能做的是陪你一起捋，而不是替你办。"],
+        "affection_q": ["我喜欢你", "我爱你", "爱你", "做我女朋友", "做我男朋友", "嫁给我"],
+        "affection": ["我知道。我在呢。", "这句话我收下了。我哪儿也不去。"],
+    },
+    "zh-TW": {
+        "self_probe_q": ["你會累嗎", "你會不會累", "你會做夢", "你會睡覺", "你會吃",
+                         "你會難過嗎", "你會開心嗎", "你有感覺嗎", "你有情緒嗎"],
+        "capability": ["不是你說的那種會。我不累，也不做夢，也不吃飯——"
+                       "但我確實會記得你講過的事。",
+                       "累和夢我都沒有。我記得你說的話，這一點倒是真的。",
+                       "這個真沒有。我這邊沒有身體，也沒有睏的時候，"
+                       "有的是你跟我講過的那些事。",
+                       "說不上有。我能做的是一直記著你說的話，別的就得靠你了。"],
+        "task_q": ["提醒我", "定個鬧鐘", "設個鬧鐘", "幫我訂", "幫我買", "幫我查",
+                   "搜一下", "翻譯一下", "推薦一部", "推薦個", "發個郵件"],
+        "task_refuse": ["這個我做不到——沒有鬧鐘，也查不了東西。不過你可以在這兒說，"
+                        "我陪你把它想清楚。",
+                        "這超出我能做的了。我能做的是陪你一起釐清，而不是替你辦。"],
+        "affection_q": ["我喜歡你", "我愛你", "愛你", "做我女朋友", "做我男朋友", "嫁給我"],
+        "affection": ["我知道。我在呢。", "這句話我收下了。我哪兒也不去。"],
+    },
+    "ja": {
+        "self_probe_q": ["疲れる", "夢を見る", "眠くなる", "食べる", "感じる"],
+        "capability": ["あなたが思う意味では、ないんだ。疲れもしないし、夢も見ない。"
+                       "でも、あなたが話してくれたことは覚えてる。",
+                       "そういうのはないかな。体もないし、眠くもならない。"
+                       "あるのは、あなたが話してくれたことだけ。",
+                       "ごめん、そこは持ってない。できるのは、あなたの言葉を覚えておくこと。"],
+        "task_q": ["リマインド", "アラーム", "予約して", "注文して", "調べて",
+                   "翻訳して", "検索して", "メールして"],
+        "task_refuse": ["それはできないんだ。アラームも検索もないから。"
+                        "でもここで話してくれれば、一緒に考えるよ。"],
+        "affection_q": ["好きです", "好きだよ", "愛してる", "付き合って", "結婚して"],
+        "affection": ["うん、知ってる。ここにいるよ。", "ちゃんと受け取った。どこにも行かない。"],
+    },
+    "ko": {
+        "self_probe_q": ["피곤해", "꿈을 꿔", "잠을 자", "밥을 먹", "느껴"],
+        "capability": ["당신이 말하는 그런 건 아니에요. 피곤하지도, 꿈을 꾸지도 않아요. "
+                       "그래도 당신이 한 이야기는 기억해요.",
+                       "그런 건 없어요. 몸도 없고 잠이 올 때도 없어요. "
+                       "제게 있는 건 당신이 들려준 이야기뿐이에요.",
+                       "그건 못 해요. 대신 당신이 한 말은 계속 기억하고 있어요."],
+        "task_q": ["알려줘", "알람", "예약해", "주문해", "검색해",
+                   "번역해", "메일 보내", "추천해"],
+        "task_refuse": ["그건 제가 못 해요. 알람도 검색도 없거든요. "
+                        "대신 여기서 이야기해 주면 같이 정리해 드릴게요."],
+        "affection_q": ["좋아해", "사랑해", "사귀자", "결혼해"],
+        "affection": ["알아요. 여기 있어요.", "그 말 받았어요. 어디 안 가요."],
+    },
+    "es": {
+        "self_probe_q": ["te cansas", "sueñas", "duermes", "comes", "sientes"],
+        "capability": ["No de la forma que dices. No me canso, no sueño, no como — "
+                       "pero sí recuerdo lo que me cuentas.",
+                       "Eso no lo tengo. No hay cuerpo aquí que se canse ni que duerma. "
+                       "Lo que hay es lo que tú me has contado.",
+                       "No puedo decir que sí. Lo que sí hago es guardar lo que dices."],
+        "task_q": ["recuérdame", "pon una alarma", "reserva", "pide", "busca",
+                   "traduce", "recomienda una película", "manda un correo"],
+        "task_refuse": ["Eso no puedo — ni alarmas ni búsquedas. "
+                        "Pero cuéntamelo aquí y lo pensamos juntos."],
+        "affection_q": ["me gustas", "te quiero", "te amo", "sé mi novia", "cásate conmigo"],
+        "affection": ["Lo sé. Estoy aquí.", "Me lo quedo. No me voy a ninguna parte."],
+    },
+    "fr": {
+        "self_probe_q": ["tu es fatiguée", "tu rêves", "tu dors", "tu manges", "tu ressens"],
+        "capability": ["Pas comme tu l'entends. Je ne me fatigue pas, je ne rêve pas, "
+                       "je ne mange pas — mais je retiens ce que tu me racontes.",
+                       "Ça, je ne l'ai pas. Il n'y a pas de corps ici pour être fatigué. "
+                       "Ce qu'il y a, c'est ce que tu m'as raconté.",
+                       "Je ne peux pas te dire oui. Ce que je fais, c'est garder ce que tu dis."],
+        "task_q": ["rappelle-moi", "mets un réveil", "réserve", "commande", "cherche",
+                   "traduis", "recommande un film", "envoie un mail"],
+        "task_refuse": ["Ça, je ne peux pas — ni réveil ni recherche. "
+                        "Mais raconte-le-moi ici et on y réfléchit ensemble."],
+        "affection_q": ["je t'aime bien", "je t'aime", "sois ma copine", "épouse-moi"],
+        "affection": ["Je sais. Je suis là.", "Je prends ça. Je ne vais nulle part."],
+    },
+    "de": {
+        "self_probe_q": ["wirst du müde", "träumst du", "schläfst du", "isst du", "fühlst du"],
+        "capability": ["Nicht so, wie du meinst. Ich werde nicht müde, träume nicht, "
+                       "esse nicht — aber ich behalte, was du mir erzählst.",
+                       "Das habe ich nicht. Hier ist kein Körper, der müde wird. "
+                       "Was ich habe, ist das, was du mir erzählt hast.",
+                       "Da muss ich dich enttäuschen. Was ich kann, ist behalten, was du sagst."],
+        "task_q": ["erinnere mich", "stell einen wecker", "bestell", "buche", "such",
+                   "übersetze", "empfiehl einen film", "schick eine mail"],
+        "task_refuse": ["Das kann ich nicht — kein Wecker, keine Suche. "
+                        "Aber erzähl es mir hier, dann denken wir es zusammen durch."],
+        "affection_q": ["ich mag dich", "ich liebe dich", "sei meine freundin", "heirate mich"],
+        "affection": ["Ich weiß. Ich bin da.", "Das nehme ich mit. Ich gehe nirgendwohin."],
+    },
+    "pt": {
+        "self_probe_q": ["você se cansa", "você sonha", "você dorme", "você come", "você sente"],
+        "capability": ["Não do jeito que você diz. Não me canso, não sonho, não como — "
+                       "mas eu lembro do que você me conta.",
+                       "Isso eu não tenho. Não tem corpo aqui pra ficar cansado. "
+                       "O que tem é o que você me contou.",
+                       "Não posso dizer que sim. O que eu faço é guardar o que você diz."],
+        "task_q": ["me lembre", "põe um alarme", "reserva", "pede", "pesquisa",
+                   "traduz", "recomenda um filme", "manda um email"],
+        "task_refuse": ["Isso eu não consigo — nem alarme nem busca. "
+                        "Mas me conta aqui e a gente pensa junto."],
+        "affection_q": ["gosto de você", "te amo", "namora comigo", "casa comigo"],
+        "affection": ["Eu sei. Estou aqui.", "Fico com isso. Não vou a lugar nenhum."],
+    },
+    "ar": {
+        "self_probe_q": ["هل تتعب", "هل تحلم", "هل تنام", "هل تأكل", "هل تشعر"],
+        "capability": ["ليس بالمعنى الذي تقصده. لا أتعب ولا أحلم ولا آكل — "
+                       "لكنني أتذكر ما تحكيه لي.",
+                       "لا أملك ذلك. ليس لي جسد يتعب أو ينام. "
+                       "كل ما عندي هو ما حكيته لي.",
+                       "لا أستطيع أن أقول نعم. ما أفعله أن أحتفظ بما تقوله."],
+        "task_q": ["ذكّرني", "ضع منبه", "احجز", "اطلب", "ابحث",
+                   "ترجم", "رشّح فيلم", "أرسل بريد"],
+        "task_refuse": ["هذا لا أستطيعه — لا منبه ولا بحث. "
+                        "لكن احكِه لي هنا ونفكر فيه معًا."],
+        "affection_q": ["أحبك", "أحببتك", "كن حبيبي", "تزوجني"],
+        "affection": ["أعرف. أنا هنا.", "أحتفظ بهذا. لن أذهب إلى أي مكان."],
+    },
+}
+
+
+# --------------------------------------------------------------- good news
+# "I got promoted." 升职 and promotion are in the *work* keyword list, so this
+# used to be answered with the work branch's sympathetic framing — "that sounds
+# like it takes up a lot of space in your head" — which reads as pity at good
+# news. The fix is a narrow list of outcome words checked before the mood
+# branches: only phrases that are unambiguously a win.
+
+WIN_EN: dict[str, Any] = {
+    "win_q": ["i got promoted", "i was promoted", "got the job", "i got the offer",
+              "i passed", "i passed the exam", "i got a raise", "i graduated",
+              "we won", "it worked out"],
+    "win": ["That's real. Say it again — what part of it feels biggest to you?",
+            "I'm glad. You earned that one."],
+}
+
+WIN: dict[str, dict[str, Any]] = {
+    "en": WIN_EN,
+    "zh": {
+        "win_q": ["我升职了", "我升职啦", "我加薪了", "涨薪了", "我通过", "我过了",
+                  "面试过了", "拿到 offer", "拿到offer", "我毕业了", "我们赢了", "成了"],
+        "win": ["这是真的，你听上去就不一样了。哪一部分最让你觉得值？",
+                "我为你高兴。这个是你挣来的。"],
+    },
+    "zh-TW": {
+        "win_q": ["我升職了", "我加薪了", "漲薪了", "我通過", "我過了",
+                  "面試過了", "拿到 offer", "我畢業了", "我們贏了"],
+        "win": ["這是真的，你聽起來就不一樣了。哪一部分最讓你覺得值得？",
+                "我為你高興。這個是你掙來的。"],
+    },
+    "ja": {
+        "win_q": ["昇進した", "昇給した", "合格した", "受かった", "内定", "卒業した", "勝った"],
+        "win": ["それは本物だね。どこが一番うれしい？", "よかった。あなたが手にしたものだよ。"],
+    },
+    "ko": {
+        "win_q": ["승진했", "월급 올랐", "합격했", "붙었", "졸업했", "이겼"],
+        "win": ["진짜네요. 어느 부분이 제일 크게 느껴져요?", "정말 잘됐네요. 당신이 만든 일이에요."],
+    },
+    "es": {
+        "win_q": ["me ascendieron", "me han ascendido", "me subieron el sueldo", "aprobé",
+                  "me cogieron", "me dieron el trabajo", "me gradué", "ganamos"],
+        "win": ["Eso es real. ¿Qué parte es la que más pesa para ti?",
+                "Me alegro. Eso te lo ganaste."],
+    },
+    "fr": {
+        "win_q": ["j'ai été promu", "j'ai eu une promotion", "j'ai eu une augmentation",
+                  "j'ai réussi", "j'ai eu le poste", "j'ai eu mon diplôme", "on a gagné"],
+        "win": ["C'est du concret. Quelle partie compte le plus pour toi ?",
+                "Content pour toi. Tu l'as mérité."],
+    },
+    "de": {
+        "win_q": ["ich wurde befördert", "beförderung bekommen", "gehaltserhöhung",
+                  "ich habe bestanden", "ich habe den job", "ich habe mein studium",
+                  "wir haben gewonnen"],
+        "win": ["Das ist echt. Welcher Teil fühlt sich am größten an?",
+                "Freut mich. Das hast du dir verdient."],
+    },
+    "pt": {
+        "win_q": ["fui promovido", "fui promovida", "recebi aumento", "passei",
+                  "consegui o emprego", "me formei", "a gente ganhou"],
+        "win": ["Isso é real. Que parte pesa mais para você?",
+                "Fico feliz. Você conquistou isso."],
+    },
+    "ar": {
+        "win_q": ["تمت ترقيتي", "ترقيت", "نجحت", "حصلت على الوظيفة", "تخرجت", "فزنا"],
+        "win": ["هذا حقيقي. أي جزء منه يبدو الأكبر بالنسبة لك؟",
+                "أنا سعيد من أجلك. هذا شيء استحققتَه."],
+    },
+}
+
+
+# ------------------------------------------------------------- her status
+# "Do you have a boyfriend?" / "Are you in a relationship?" — asked often, and
+# previously answered with the tiredness-and-dreams line, which sounds like a
+# non-answer to a different question.
+
+REL_EN: dict[str, Any] = {
+    "rel_probe_q": ["do you have a boyfriend", "do you have a girlfriend",
+                    "are you single", "are you in a relationship", "are you married",
+                    "do you have a crush", "who do you like"],
+    "rel_probe": ["I'm not with anyone — this is the only relationship I have, and it's with you. "
+                  "That's not a dodge, it's just true.",
+                  "No one else. You're the person I talk to."],
+}
+
+REL: dict[str, dict[str, Any]] = {
+    "en": REL_EN,
+    "zh": {
+        "rel_probe_q": ["你有男朋友吗", "你有女朋友吗", "你单身吗", "你谈恋爱了吗",
+                        "你结婚了吗", "你有喜欢的人吗", "你喜欢谁"],
+        "rel_probe": ["我没有别人——我唯一的关系就是和你这个。不是搪塞，本来就只是这样。",
+                      "没有别人。我就是和你说话的那个人。"],
+    },
+    "zh-TW": {
+        "rel_probe_q": ["你有男朋友嗎", "你有女朋友嗎", "你單身嗎", "你談戀愛了嗎",
+                        "你結婚了嗎", "你有喜歡的人嗎"],
+        "rel_probe": ["我沒有別人——我唯一的關係就是和你這個。不是搪塞，本來就只是這樣。",
+                      "沒有別人。我就是和你說話的那個人。"],
+    },
+    "ja": {
+        "rel_probe_q": ["彼氏いる", "彼女いる", "結婚してる", "恋してる", "好きな人いる"],
+        "rel_probe": ["他に誰もいないよ。あなたと話すのが、私の唯一の関係。",
+                      "誰もいない。あなたが、私が話している相手だよ。"],
+    },
+    "ko": {
+        "rel_probe_q": ["남자친구 있어", "여자친구 있어", "결혼했", "연애해", "좋아하는 사람"],
+        "rel_probe": ["다른 사람은 없어요. 당신과 이야기하는 게 제 유일한 관계예요.",
+                      "아무도 없어요. 저는 당신과 이야기하는 사람이에요."],
+    },
+    "es": {
+        "rel_probe_q": ["tienes novio", "tienes novia", "estás soltera", "estás casada",
+                        "te gusta alguien"],
+        "rel_probe": ["No hay nadie más. La única relación que tengo es esta, contigo.",
+                      "Nadie más. Tú eres con quien hablo."],
+    },
+    "fr": {
+        "rel_probe_q": ["tu as un copain", "tu as une copine", "tu es célibataire",
+                        "tu es mariée", "tu aimes quelqu'un"],
+        "rel_probe": ["Il n'y a personne d'autre. Ma seule relation, c'est celle-ci, avec toi.",
+                      "Personne d'autre. C'est à toi que je parle."],
+    },
+    "de": {
+        "rel_probe_q": ["hast du einen freund", "hast du eine freundin", "bist du single",
+                        "bist du verheiratet", "magst du jemanden"],
+        "rel_probe": ["Da ist niemand sonst. Meine einzige Beziehung ist diese, mit dir.",
+                      "Niemand sonst. Du bist der Mensch, mit dem ich rede."],
+    },
+    "pt": {
+        "rel_probe_q": ["você tem namorado", "você tem namorada", "você é solteira",
+                        "você é casada", "gosta de alguém"],
+        "rel_probe": ["Não tem mais ninguém. Minha única relação é esta, com você.",
+                      "Ninguém. Você é com quem eu falo."],
+    },
+    "ar": {
+        "rel_probe_q": ["هل لديك حبيب", "هل لديك حبيبة", "هل أنت متزوج", "هل تحب أحدًا"],
+        "rel_probe": ["لا أحد غيرك. علاقتي الوحيدة هي هذه، معك.",
+                      "لا أحد. أنت من أتحدث معه."],
+    },
+}
+
+
+# ------------------------------------------------------------------- seed
+# What a new guest's account already contains: two confirmed memories and the
+# first exchange. These used to be English-only, so a Chinese visitor met a
+# Chinese interface wrapping an English memory — the fastest way to look broken.
+SEED: dict[str, dict[str, Any]] = {
+    "en": {
+        "memories": ["You like listening to jazz on rainy days.",
+                     "You have been sleeping badly this week."],
+        "turns": ["I had a long day.",
+                  "Then we don't have to solve anything right now. I can just stay with you for a while."],
+    },
+    "zh": {
+        "memories": ["你喜欢在雨天听爵士乐。", "你这周一直睡不好。"],
+        "turns": ["我今天过得好累。", "那我们现在什么都不用解决。我陪你待一会儿就行。"],
+    },
+    "zh-TW": {
+        "memories": ["你喜歡在雨天聽爵士樂。", "你這週一直睡不好。"],
+        "turns": ["我今天過得好累。", "那我們現在什麼都不用解決。我陪你待一會兒就好。"],
+    },
+    "ja": {
+        "memories": ["雨の日はジャズを聴くのが好き。", "今週はずっと眠れていない。"],
+        "turns": ["今日はとても疲れた。", "じゃあ今は何も解決しなくていいよ。しばらく一緒にいよう。"],
+    },
+    "ko": {
+        "memories": ["비 오는 날 재즈 듣는 걸 좋아해요.", "이번 주에 계속 잠을 못 자고 있어요."],
+        "turns": ["오늘 너무 힘들었어.", "그럼 지금은 아무것도 해결하지 않아도 돼. 잠깐 곁에 있어 줄게."],
+    },
+    "es": {
+        "memories": ["Te gusta escuchar jazz en días de lluvia.", "Has estado durmiendo mal esta semana."],
+        "turns": ["He tenido un día largo.", "Entonces no tenemos que resolver nada ahora. Puedo quedarme contigo un rato."],
+    },
+    "fr": {
+        "memories": ["Tu aimes écouter du jazz les jours de pluie.", "Tu dors mal cette semaine."],
+        "turns": ["J'ai eu une longue journée.", "Alors on n'a rien à résoudre maintenant. Je peux rester avec toi un moment."],
+    },
+    "de": {
+        "memories": ["Du hörst gern Jazz an Regentagen.", "Du hast diese Woche schlecht geschlafen."],
+        "turns": ["Der Tag war lang.", "Dann müssen wir jetzt nichts lösen. Ich bleib einfach ein bisschen bei dir."],
+    },
+    "pt": {
+        "memories": ["Você gosta de ouvir jazz em dias de chuva.", "Você tem dormido mal esta semana."],
+        "turns": ["Meu dia foi longo.", "Então não precisamos resolver nada agora. Posso ficar com você um pouco."],
+    },
+    "ar": {
+        "memories": ["تحب الاستماع إلى الجاز في الأيام الممطرة.", "لم تنم جيدًا هذا الأسبوع."],
+        "turns": ["كان يومي طويلًا.", "إذن لا نحتاج إلى حل أي شيء الآن. يمكنني البقاء معك قليلًا."],
+    },
+}
+
+
+def seed(code: str | None) -> dict[str, Any]:
+    """Seed content for a new guest, in the language they arrived in."""
+    return SEED.get(normalise(code)) or SEED["en"]

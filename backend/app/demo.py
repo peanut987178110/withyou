@@ -28,7 +28,7 @@ import time
 from collections import defaultdict, deque
 from typing import Any
 
-from . import content
+from . import content, locales
 from .core import connect, ensure_memory_settings, new_id, now_iso
 
 DEMO_MODE = os.environ.get("WITHYOU_DEMO", "0") == "1"
@@ -153,22 +153,26 @@ def create_guest(conn: sqlite3.Connection, locale: str = "en") -> dict[str, Any]
     )
     turns = [
         ("assistant", content.LINES["F001"].format(name=partner)),
-        ("user", "I had a long day."),
-        ("assistant", "Then we don't have to solve anything right now. "
-                       "I can just stay with you for a while."),
     ]
+    # The seeded conversation and memories follow the visitor's language. They
+    # used to be English whatever the interface said, so a Chinese guest met a
+    # Chinese screen containing "You like listening to jazz on rainy days." —
+    # the fastest way to look broken on the first screen they ever see.
+    seeded = locales.seed(locale)
+    for i, text in enumerate(seeded.get("turns") or []):
+        turns.append(("user" if i == 0 else "assistant", text))
     for role, text in turns:
         conn.execute(
             "INSERT INTO messages(id,conversation_id,user_id,role,content,status,created_at)"
             " VALUES (?,?,?,?,?,'completed',?)",
             (new_id("msg"), conv, uid, role, text, now_iso()),
         )
-    for text, category in (("You like listening to jazz on rainy days.", "preference"),
-                           ("You have been sleeping badly this week.", "general")):
+    for i, text in enumerate(seeded.get("memories") or []):
         conn.execute(
             "INSERT INTO memories(id,user_id,companion_id,text,category,status,version,"
             "source_date,created_at) VALUES (?,?,?,?,?,'confirmed',1,?,?)",
-            (new_id("mem"), uid, cid, text, category, now_iso(), now_iso()),
+            (new_id("mem"), uid, cid, text, "preference" if i == 0 else "general",
+             now_iso(), now_iso()),
         )
     return {"user_id": uid, "companion_id": cid, "conversation_id": conv, "name": partner}
 

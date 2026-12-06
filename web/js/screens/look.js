@@ -38,6 +38,10 @@ function repaint(box, av, kind) {
       p.className = `portrait ${hairClass(av)}`;
       p.setAttribute('style', avatarStyle(av));
     }
+    // The stage behind her is the background choice — without this the
+    // background swatch looks like a no-op, because only the 30px thumbnails
+    // inside the picker ever moved.
+    box.setAttribute('style', avatarStyle(av));
   }
 }
 
