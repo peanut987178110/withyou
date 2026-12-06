@@ -6,6 +6,9 @@ import { state, route, go, loadSession, loadMeta, renderApp } from '../state.js'
 import { topbar } from '../ui.js';
 import { t, locale, LANGUAGES } from '../i18n.js';
 import { openLanguageSheet } from '../language.js';
+import {
+  DEFAULT_AVATAR, companionPortrait, lookGroups, avatarStyle, hairClass,
+} from '../avatar.js';
 
 const sky = () => html`<div class="sky" aria-hidden="true">
   <div class="stars">
@@ -311,6 +314,12 @@ function energyLabelFor(v) {
   return t(v < 34 ? ENERGY_KEYS.calm : v > 66 ? ENERGY_KEYS.playful : ENERGY_KEYS.steady);
 }
 
+// Kept at module scope so the choice survives a repaint (the create screen
+// re-renders when the language changes, for instance) and is cleared once the
+// companion exists.
+let createAvatar = { ...DEFAULT_AVATAR };
+export function resetCreateAvatar() { createAvatar = { ...DEFAULT_AVATAR }; }
+
 route('create', () => {
   if (!state.me) return html`<div class="screen">${topbar({ title: t('create.signinFirst') })}</div>`;
   return html`
@@ -320,12 +329,9 @@ route('create', () => {
       <p class="sub">${t('create.sub')}</p>
 
       <div class="portrait-stage" id="portrait-stage">
-        <div class="portrait">
-          <div class="hair"></div><div class="face"></div>
-          <div class="body"></div><div class="collar"></div>
-        </div>
-        <span class="spark">✦</span>
+        ${companionPortrait(createAvatar, { spark: true })}
       </div>
+      <div class="look-list compact" id="create-look">${lookGroups(createAvatar)}</div>
 
       <label class="field-label" for="comp-name">${t('create.name')}</label>
       <input class="field" id="comp-name" maxlength="24" placeholder="${t('create.placeholderName')}" value="Mia"
@@ -372,8 +378,26 @@ route('create', () => {
     const energy = root.querySelector('#energy');
     const energyLabel = root.querySelector('#energy-label');
     const error = root.querySelector('#create-error');
+    const stage = root.querySelector('#portrait-stage');
     let intent = 'talk';
     const traits = new Set(['Warm']);
+
+    root.querySelectorAll('[data-pick]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const field = btn.getAttribute('data-pick');
+        createAvatar = { ...createAvatar, [field]: btn.getAttribute('data-value') };
+        root.querySelectorAll(`[data-pick="${field}"]`).forEach((x) => {
+          const on = x === btn;
+          x.classList.toggle('on', on);
+          x.setAttribute('aria-pressed', String(on));
+        });
+        const portrait = stage && stage.querySelector('.portrait');
+        if (portrait) {
+          portrait.className = `portrait ${hairClass(createAvatar)}`;
+          portrait.setAttribute('style', avatarStyle(createAvatar));
+        }
+      });
+    });
 
     const syncTraits = () => {
       count.textContent = `${traits.size} / 5`;
@@ -429,7 +453,9 @@ route('create', () => {
           relationship_type: 'friend',
           intent,
           energy: Number(energy.value),
+          avatar: createAvatar,
         });
+        resetCreateAvatar();
         await loadSession();
         await loadMeta();
         go('chat');

@@ -28,6 +28,12 @@ backend/data/*.db-wal
 # 语音条与通话片段的落盘目录。里面是本机录过的声音，属于用户数据，
 # 和数据库一样只在本地，不进仓库。
 backend/data/audio/
+# 头像照片。同样是用户数据，只在本地。
+backend/data/avatars/
+# 演示模式（start-demo.cmd）用的独立库与目录，更不该进仓库。
+backend/data/demo.db*
+backend/data/demo-audio/
+backend/data/demo-avatars/
 
 # ---- 测试产物 -------------------------------------------------------------
 e2e/report.json

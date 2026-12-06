@@ -5,6 +5,11 @@ import { html, raw, icon, timeAgo } from '../dom.js';
 import { state, route, go, loadSession, loadMeta } from '../state.js';
 import { tabbar, walletPills, loadingBlock } from '../ui.js';
 import { t } from '../i18n.js';
+import { avatarStyle, hairClass, companionChip } from '../avatar.js';
+
+function avatarOf() {
+  return (state.companion && state.companion.avatar) || {};
+}
 
 function greeting() {
   const h = new Date().getHours();
@@ -57,7 +62,7 @@ route('home', async () => {
             aria-label="${t('profile.memoryCenter')}">${icon('sparkle')}</button>
         </div>
         <div class="sun"></div>
-        <div class="person"></div>
+        <div class="person ${hairClass(avatarOf())}" style="${avatarStyle(avatarOf())}"></div>
         <div class="presence">
           <b>${name.toUpperCase()}</b>
           <small><i class="led"></i>${t('home.available')}</small>

@@ -109,7 +109,27 @@ UI 能被绕过。
 
 ---
 
-## 计费（v2.3）
+## 外观
+
+伴侣的脸不是一张图片，是四个 CSS 变量：发型 5 × 发色 6 × 肤色 5 × 背景 6，900 种组合，
+首屏不加载任何位图。聊天头部、衣橱舞台、通话页剪影、首页和一个空间场景读同一组 id，
+所以改一次发型五处一起变。默认值按性格标签确定性推导（`crc32("face:" + trait)`），
+同一性格每次是同一张脸，换设备也不变。
+
+两处入口：创建页直接选，以及「我的 → 她的样子」（`#/look`）。改动立即重绘、400 毫秒
+合并成一次 `PATCH`；网络失败时保留画面并说"没存上"，不回滚用户的选择——把画面弹回去
+比没存上更像 bug。
+
+**你的头像有三种状态**：名字首字母（默认）、同一套绘制规则画的一张脸（`#/me-look`）、
+或者一张照片。三态互斥，切换时清掉上一态。照片在客户端居中裁成 512×512 JPEG 再传，
+服务端按**文件魔数**判定类型（不信 `Content-Type`），上限 2 MB；字节落在
+`backend/data/avatars/`，库里只留 key，换照片时旧文件当场删除。
+
+照片的 URL 是 `GET /api/v1/avatars/<24位hex>`，**不校验 token**——`<img src>` 发不出
+`Authorization`，而这个应用没有 cookie 会话。安全性由不可猜的 key 与一年期 `immutable`
+缓存承担。这是有意的取舍，写在接口文档里。
+
+---
 
 需求见 `WithYou_计费需求_v2.3_修订版.docx`。所有数字只在一个地方定义：
 `backend/app/billing.py` 的 `DEFAULTS`；`config_overrides` 表可在**不发版**的情况下覆盖任意
@@ -258,7 +278,7 @@ APK 里带着 Python 3.12（Chaquopy），启动时在**进程内**起 uvicorn�
 
 ```bash
 cd F:/withyou/backend && python -m pytest -q
-# 159 passed
+# 177 passed
 ```
 
 `tests/test_voice.py` 覆盖 T1/T2/T3/T4 的全部规则条目（R-4.1 ~ R-4.8），
@@ -277,7 +297,7 @@ node e2e/i18n-check.mjs
 客户端能产出的每一个错误码**都有 `apiError.<CODE>` 译文。缺键不会崩（`t()` 退化成
 英文），所以它只会悄悄退回英文——正因如此才要断言。
 
-当前结果：**I18N OK — 10 locales, 776 keys, 31 error codes**。
+当前结果：**I18N OK — 10 locales, 815 keys, 33 error codes**。
 
 另有一个不属于测试套件的检查：
 
@@ -299,7 +319,7 @@ node e2e/run.mjs            # 默认 http://127.0.0.1:8765，可传 baseUrl
 凡是没有引起跳转 / 请求 / DOM 变化 / toast 的，记为 dead control；
 控制台报错、失败请求也一并计入失败。
 
-当前结果：**115 passed, 0 failed, 0 deadControls, 0 consoleErrors**，
+当前结果：**128 passed, 0 failed, 0 deadControls, 0 consoleErrors**，
 0 失败请求、0 冲突（`/shop` 余额不足会返回 409，所以断言只买得起的那件）。
 
 ### 4. 模拟器端到端（真实触摸 + 真实 IME）
@@ -321,7 +341,7 @@ cd F:/withyou && node e2e/device.mjs
 「失焦收键盘 → 等视口高度连续三帧不变 → scrollIntoView → 采样命中测试」，
 任何一步算出的点若被别的元素挡住，直接报错而不是假绿。
 
-当前结果：**129 passed, 0 failed, 0 consoleErrors, 44 张截图**，
+当前结果：**139 passed, 0 failed, 0 consoleErrors, 46 张截图**，
 报告写在 `e2e/device-report.json`。
 
 这一层里有几条断言专门盯着真实缺陷，不许假绿：

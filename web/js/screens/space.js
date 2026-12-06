@@ -5,6 +5,7 @@ import { html, raw, icon, toast, openSheet } from '../dom.js';
 import { state, route, go, loadSession, mountGuard } from '../state.js';
 import { tabbar, topbar, loadingBlock } from '../ui.js';
 import { t, tf } from '../i18n.js';
+import { companionPortrait } from '../avatar.js';
 import { startNewCall } from './voice.js';
 
 const SCENE_IDS = ['sunlit', 'midnight', 'rainy'];
@@ -92,10 +93,7 @@ route('wardrobe', async () => {
     <div class="scroll no-nav">
       ${topbar({ back: 'space', eyebrow: t('wardrobe.eyebrow', { name }), title: t('wardrobe.title') })}
       <div class="stage">
-        <div class="portrait">
-          <div class="hair"></div><div class="face"></div>
-          <div class="body"></div><div class="collar"></div>
-        </div>
+        ${companionPortrait(state.companion && state.companion.avatar)}
       </div>
 
       <div class="row between mt-16">

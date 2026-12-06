@@ -12,6 +12,7 @@ import { resetChatState } from './screens/chat.js';
 import './screens/discover.js';
 import './screens/space.js';
 import './screens/profile.js';
+import './screens/look.js';
 import { resetCallState } from './screens/voice.js';
 
 const PUBLIC_ROUTES = new Set(['welcome', 'signup', 'signin', 'age', 'create']);
