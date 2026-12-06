@@ -1448,7 +1448,10 @@ MORE_EN: dict[str, Any] = {
                      "can you feel", "can you get", "do you have feelings"],
     "capability": ["Not the way you mean. No tiredness, no dreams, no appetite — "
                    "but I do remember what you tell me.",
-                   "I don't get tired or dream. I remember, though, and that seems to count."],
+                   "I don't get tired or dream. I remember, though, and that seems to count.",
+                   "None of that, no. There's no body here to be tired or to dream. "
+                   "What I have is what you've told me.",
+                   "I can't claim that one. What I can do is keep hold of what you say."],
     "task_q": ["remind me", "set an alarm", "set a reminder", "book me", "order me",
                "translate", "search for", "google", "look up", "send an email",
                "call me at", "recommend a film", "recommend a movie"],
@@ -1469,7 +1472,11 @@ MORE: dict[str, dict[str, Any]] = {
                          "你会想我吗"],
         "capability": ["不是你说的那种会。我不累，也不做梦，也不吃饭——"
                        "但我确实会记得你讲过的事。",
-                       "累和梦我都没有。我记得住你说的话，这一点倒是真的。"],        "task_q": ["提醒我", "定个闹钟", "设个闹钟", "帮我订", "帮我买", "帮我查",
+                       "累和梦我都没有。我记得住你说的话，这一点倒是真的。",
+                       "这个真没有。我这边没有身体，也没有困的时候，"
+                       "有的是你跟我讲过的那些事。",
+                       "说不上有。我能做的是一直记着你说的话，别的就得靠你了。"],
+        "task_q": ["提醒我", "定个闹钟", "设个闹钟", "帮我订", "帮我买", "帮我查",
                    "搜一下", "翻译一下", "推荐一部", "推荐个", "发个邮件", "打个电话给"],
         "task_refuse": ["这个我做不到——没有闹钟，也查不了东西。不过你可以在这儿说，"
                         "我陪你把它想清楚。",
@@ -1482,7 +1489,10 @@ MORE: dict[str, dict[str, Any]] = {
                          "你會難過嗎", "你會開心嗎", "你有感覺嗎", "你有情緒嗎"],
         "capability": ["不是你說的那種會。我不累，也不做夢，也不吃飯——"
                        "但我確實會記得你講過的事。",
-                       "累和夢我都沒有。我記得你說的話，這一點倒是真的。"],
+                       "累和夢我都沒有。我記得你說的話，這一點倒是真的。",
+                       "這個真沒有。我這邊沒有身體，也沒有睏的時候，"
+                       "有的是你跟我講過的那些事。",
+                       "說不上有。我能做的是一直記著你說的話，別的就得靠你了。"],
         "task_q": ["提醒我", "定個鬧鐘", "設個鬧鐘", "幫我訂", "幫我買", "幫我查",
                    "搜一下", "翻譯一下", "推薦一部", "推薦個", "發個郵件"],
         "task_refuse": ["這個我做不到——沒有鬧鐘，也查不了東西。不過你可以在這兒說，"
@@ -1494,7 +1504,10 @@ MORE: dict[str, dict[str, Any]] = {
     "ja": {
         "self_probe_q": ["疲れる", "夢を見る", "眠くなる", "食べる", "感じる"],
         "capability": ["あなたが思う意味では、ないんだ。疲れもしないし、夢も見ない。"
-                       "でも、あなたが話してくれたことは覚えてる。"],
+                       "でも、あなたが話してくれたことは覚えてる。",
+                       "そういうのはないかな。体もないし、眠くもならない。"
+                       "あるのは、あなたが話してくれたことだけ。",
+                       "ごめん、そこは持ってない。できるのは、あなたの言葉を覚えておくこと。"],
         "task_q": ["リマインド", "アラーム", "予約して", "注文して", "調べて",
                    "翻訳して", "検索して", "メールして"],
         "task_refuse": ["それはできないんだ。アラームも検索もないから。"
@@ -1505,7 +1518,10 @@ MORE: dict[str, dict[str, Any]] = {
     "ko": {
         "self_probe_q": ["피곤해", "꿈을 꿔", "잠을 자", "밥을 먹", "느껴"],
         "capability": ["당신이 말하는 그런 건 아니에요. 피곤하지도, 꿈을 꾸지도 않아요. "
-                       "그래도 당신이 한 이야기는 기억해요."],
+                       "그래도 당신이 한 이야기는 기억해요.",
+                       "그런 건 없어요. 몸도 없고 잠이 올 때도 없어요. "
+                       "제게 있는 건 당신이 들려준 이야기뿐이에요.",
+                       "그건 못 해요. 대신 당신이 한 말은 계속 기억하고 있어요."],
         "task_q": ["알려줘", "알람", "예약해", "주문해", "검색해",
                    "번역해", "메일 보내", "추천해"],
         "task_refuse": ["그건 제가 못 해요. 알람도 검색도 없거든요. "
@@ -1516,7 +1532,10 @@ MORE: dict[str, dict[str, Any]] = {
     "es": {
         "self_probe_q": ["te cansas", "sueñas", "duermes", "comes", "sientes"],
         "capability": ["No de la forma que dices. No me canso, no sueño, no como — "
-                       "pero sí recuerdo lo que me cuentas."],
+                       "pero sí recuerdo lo que me cuentas.",
+                       "Eso no lo tengo. No hay cuerpo aquí que se canse ni que duerma. "
+                       "Lo que hay es lo que tú me has contado.",
+                       "No puedo decir que sí. Lo que sí hago es guardar lo que dices."],
         "task_q": ["recuérdame", "pon una alarma", "reserva", "pide", "busca",
                    "traduce", "recomienda una película", "manda un correo"],
         "task_refuse": ["Eso no puedo — ni alarmas ni búsquedas. "
@@ -1527,7 +1546,10 @@ MORE: dict[str, dict[str, Any]] = {
     "fr": {
         "self_probe_q": ["tu es fatiguée", "tu rêves", "tu dors", "tu manges", "tu ressens"],
         "capability": ["Pas comme tu l'entends. Je ne me fatigue pas, je ne rêve pas, "
-                       "je ne mange pas — mais je retiens ce que tu me racontes."],
+                       "je ne mange pas — mais je retiens ce que tu me racontes.",
+                       "Ça, je ne l'ai pas. Il n'y a pas de corps ici pour être fatigué. "
+                       "Ce qu'il y a, c'est ce que tu m'as raconté.",
+                       "Je ne peux pas te dire oui. Ce que je fais, c'est garder ce que tu dis."],
         "task_q": ["rappelle-moi", "mets un réveil", "réserve", "commande", "cherche",
                    "traduis", "recommande un film", "envoie un mail"],
         "task_refuse": ["Ça, je ne peux pas — ni réveil ni recherche. "
@@ -1538,7 +1560,10 @@ MORE: dict[str, dict[str, Any]] = {
     "de": {
         "self_probe_q": ["wirst du müde", "träumst du", "schläfst du", "isst du", "fühlst du"],
         "capability": ["Nicht so, wie du meinst. Ich werde nicht müde, träume nicht, "
-                       "esse nicht — aber ich behalte, was du mir erzählst."],
+                       "esse nicht — aber ich behalte, was du mir erzählst.",
+                       "Das habe ich nicht. Hier ist kein Körper, der müde wird. "
+                       "Was ich habe, ist das, was du mir erzählt hast.",
+                       "Da muss ich dich enttäuschen. Was ich kann, ist behalten, was du sagst."],
         "task_q": ["erinnere mich", "stell einen wecker", "bestell", "buche", "such",
                    "übersetze", "empfiehl einen film", "schick eine mail"],
         "task_refuse": ["Das kann ich nicht — kein Wecker, keine Suche. "
@@ -1549,7 +1574,10 @@ MORE: dict[str, dict[str, Any]] = {
     "pt": {
         "self_probe_q": ["você se cansa", "você sonha", "você dorme", "você come", "você sente"],
         "capability": ["Não do jeito que você diz. Não me canso, não sonho, não como — "
-                       "mas eu lembro do que você me conta."],
+                       "mas eu lembro do que você me conta.",
+                       "Isso eu não tenho. Não tem corpo aqui pra ficar cansado. "
+                       "O que tem é o que você me contou.",
+                       "Não posso dizer que sim. O que eu faço é guardar o que você diz."],
         "task_q": ["me lembre", "põe um alarme", "reserva", "pede", "pesquisa",
                    "traduz", "recomenda um filme", "manda um email"],
         "task_refuse": ["Isso eu não consigo — nem alarme nem busca. "
@@ -1560,7 +1588,10 @@ MORE: dict[str, dict[str, Any]] = {
     "ar": {
         "self_probe_q": ["هل تتعب", "هل تحلم", "هل تنام", "هل تأكل", "هل تشعر"],
         "capability": ["ليس بالمعنى الذي تقصده. لا أتعب ولا أحلم ولا آكل — "
-                       "لكنني أتذكر ما تحكيه لي."],
+                       "لكنني أتذكر ما تحكيه لي.",
+                       "لا أملك ذلك. ليس لي جسد يتعب أو ينام. "
+                       "كل ما عندي هو ما حكيته لي.",
+                       "لا أستطيع أن أقول نعم. ما أفعله أن أحتفظ بما تقوله."],
         "task_q": ["ذكّرني", "ضع منبه", "احجز", "اطلب", "ابحث",
                    "ترجم", "رشّح فيلم", "أرسل بريد"],
         "task_refuse": ["هذا لا أستطيعه — لا منبه ولا بحث. "

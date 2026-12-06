@@ -186,6 +186,18 @@ def test_being_asked_if_she_dreams_is_not_answered_as_insomnia():
     assert any(line in text for line in locales.pack("zh")["capability"]), text
 
 
+def test_four_senses_questions_do_not_get_one_shared_line():
+    """All four land in the same branch; with history they must still vary."""
+    history: list[dict[str, str]] = []
+    said = []
+    for text in ("你会累吗", "你会做梦吗", "你会吃饭吗", "你有感觉吗"):
+        line = reply(text, history=list(history))
+        said.append(line)
+        history += [{"role": "user", "content": text},
+                    {"role": "assistant", "content": line}]
+    assert len(set(said)) == len(said), said
+
+
 def test_being_asked_about_a_partner_is_not_answered_with_tiredness():
     """A separate branch: her body is not the question."""
     text = reply("你有男朋友吗")
