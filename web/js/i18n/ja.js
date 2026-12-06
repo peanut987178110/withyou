@@ -38,6 +38,10 @@ export default {
   'welcome.create': 'コンパニオンを作る',
   'welcome.signin': 'アカウントを持っています',
   'welcome.note': '18歳以上の方のためのアプリです。WithYou はセラピストでも緊急サービスでもありません。',
+  'welcome.demo': '今すぐ試す（登録不要）',
+  'welcome.demoStarting': 'デモを準備しています…',
+  'welcome.demoStarted': 'デモの準備ができました。{name} が待っています。',
+  'welcome.demoNote': '公開デモです。ゲストのセッションは {hours} 時間で、その後アカウントと音声は削除されます。',
 
   /* ----------------------------------------------------------------- auth */
   'auth.name': '名前',
@@ -641,6 +645,7 @@ export default {
   'apiError.PACK_NOT_NEEDED': 'まだ1通話分の時間があります。少なくなったら購入できます。',
   'apiError.PACK_IN_USE': 'このパックは使用済みのため返金できません。',
   'apiError.REFUND_WINDOW_CLOSED': 'パックの返金は購入から7日以内です。',
+  'apiError.RATE_LIMITED': 'このアドレスからのリクエストが多すぎます。少し待ってからやり直してください。',
   /* ---- end voice errors ---- */
 
   /* ------------------------------------------------------------ formatting */

@@ -188,6 +188,34 @@ Pro 800 → **500** 分钟（用满时月付毛利 52% → 70%），文字软上
 > ES module（`js/app.js` 会被 CORS 拦掉），页面会一直停在 "Opening WithYou…"。
 > 现在这种情况会直接显示这段说明，而不是无限转圈。
 
+### 公开演示：发一个谁都能点的网址
+
+双击 `start-demo.cmd`。它以**演示模式**起服务，并（若已装 `cloudflared`）开一条临时
+公网隧道；窗口里会打印一个 `https://….trycloudflare.com` 地址，发给任何人，点开就能用。
+关掉窗口，服务和隧道一起停。
+
+演示模式只做"localhost 不需要、公网必须有"的四件事：
+
+- **访客自助开户**：首页多一个「直接试用，不用注册」。点一下就得到一个真实账号——
+  有自己的伴侣、两条记忆和一段开场对话，落进 Home 就能聊，不是先让人填三个表单。
+- **不碰你自己的数据**：演示用 `backend/data/demo.db` 和 `backend/data/demo-audio/`，
+  你的 `withyou.db`、聊天记录和本机录音都不在同一个库里。
+- **会过期、有上限**：访客账号默认 12 小时（`WITHYOU_GUEST_TTL_HOURS`）后连同音频一起
+  删除，在线访客上限 400（`WITHYOU_MAX_GUESTS`），超了先删最旧的。
+- **限流**：同一地址每小时最多开 8 个访客会话；写 300/分钟、读 1200/分钟。隧道后面所有
+  请求都来自 127.0.0.1，所以脚本设了 `WITHYOU_TRUST_PROXY=1`，按真实访客地址计数；
+  没有这个变量时转发头一律不信——否则谁都能自己给自己换一个额度。
+
+AI 仍是确定性 mock，`WITHYOU_ASR_API_KEY` / `WITHYOU_TTS_API_KEY` 没配时语音条能录能放、
+但听不懂你说话，界面会明说。这些是部署限制，不是演示坏了。
+
+本地验收演示模式（不需要隧道）：
+
+```bash
+WITHYOU_DEMO=1 WITHYOU_DB=backend/data/demo.db python -m uvicorn backend.app.main:app --port 8766
+cd .. && node e2e/demo.mjs http://127.0.0.1:8766    # 10 passed
+```
+
 ### 手动
 
 先装依赖（Python 3.12；只需一次）：
@@ -230,7 +258,7 @@ APK 里带着 Python 3.12（Chaquopy），启动时在**进程内**起 uvicorn�
 
 ```bash
 cd F:/withyou/backend && python -m pytest -q
-# 147 passed
+# 159 passed
 ```
 
 `tests/test_voice.py` 覆盖 T1/T2/T3/T4 的全部规则条目（R-4.1 ~ R-4.8），

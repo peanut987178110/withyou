@@ -38,6 +38,10 @@ export default {
   'welcome.create': '컴패니언 만들기',
   'welcome.signin': '이미 계정이 있어요',
   'welcome.note': '만 18세 이상을 위한 앱이에요. WithYou는 치료사도, 긴급 서비스도 아니에요.',
+  'welcome.demo': '지금 바로 체험 (가입 없이)',
+  'welcome.demoStarting': '데모를 준비하는 중…',
+  'welcome.demoStarted': '데모가 준비됐어요. {name}, 지금 대화할 수 있어요.',
+  'welcome.demoNote': '공개 데모입니다. 게스트 세션은 {hours}시간 유지되며, 이후 계정과 음성은 삭제됩니다.',
 
   /* ----------------------------------------------------------------- auth */
   'auth.name': '이름',
@@ -641,6 +645,7 @@ export default {
   'apiError.PACK_NOT_NEEDED': '아직 한 통화 분량이 남아 있어요. 얼마 안 남았을 때 살 수 있어요.',
   'apiError.PACK_IN_USE': '이 팩은 이미 사용해서 환불할 수 없어요.',
   'apiError.REFUND_WINDOW_CLOSED': '팩은 구매 후 7일 안에만 환불할 수 있어요.',
+  'apiError.RATE_LIMITED': '이 주소에서 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
   /* ---- end voice errors ---- */
 
   /* ------------------------------------------------------------ formatting */

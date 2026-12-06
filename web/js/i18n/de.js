@@ -38,6 +38,10 @@ export default {
   'welcome.create': 'Begleiter erstellen',
   'welcome.signin': 'Ich habe schon ein Konto',
   'welcome.note': 'Für Erwachsene ab 18. WithYou ist keine Therapie und kein Notdienst.',
+  'welcome.demo': 'Jetzt ausprobieren — ohne Anmeldung',
+  'welcome.demoStarting': 'Deine Demo wird geöffnet…',
+  'welcome.demoStarted': 'Deine Demo ist bereit. {name} wartet auf dich.',
+  'welcome.demoNote': 'Eine öffentliche Demo. Gastsitzungen laufen {hours} Stunden, danach werden Konto und Audios gelöscht.',
 
   /* ----------------------------------------------------------------- auth */
   'auth.name': 'Name',
@@ -643,6 +647,7 @@ export default {
   'apiError.PACK_NOT_NEEDED': 'Du hast noch genug für einen ganzen Anruf. Pakete gibt es, wenn es knapp wird.',
   'apiError.PACK_IN_USE': 'Dieses Paket wurde bereits genutzt und kann nicht erstattet werden.',
   'apiError.REFUND_WINDOW_CLOSED': 'Pakete können innerhalb von 7 Tagen nach dem Kauf erstattet werden.',
+  'apiError.RATE_LIMITED': 'Zu viele Anfragen von dieser Adresse. Warte kurz und versuch es erneut.',
   /* ---- end voice errors ---- */
 
   /* ------------------------------------------------------------ formatting */

@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import content, services
+from . import content, demo, services
 from .core import (
     API_PREFIX, ApiError, SEED_DEMO, connect, create_session, ensure_memory_settings,
     hash_password, init_db, new_id, now_iso, connect as db,
@@ -163,6 +163,14 @@ def create_app() -> FastAPI:
     if SEED_DEMO:
         with connect() as conn:
             seed_demo_data(conn)
+    if demo.DEMO_MODE:
+        # A public visitor can delete or rename a sample account; the seed
+        # only fills gaps, so bring the deleted ones back and collect guests
+        # left over from the previous run.
+        with connect() as conn:
+            demo.repair_demo_accounts(conn)
+            demo.sweep(conn)
+            demo.trim_to_cap(conn)
 
     app = FastAPI(
         title="WithYou API",
@@ -179,6 +187,37 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
         expose_headers=["retry-after"],
     )
+
+    @app.middleware("http")
+    async def demo_throttle(request: Request, call_next):
+        """Per-address limits that only exist on a public instance.
+
+        Localhost never needed them. A tunnel makes every stranger share one
+        process and one SQLite file, so the cheap abuse paths — minting
+        accounts and pumping writes — get a ceiling. Reads are left generous
+        because a page load is several of them.
+        """
+        if demo.DEMO_MODE:
+            path = request.url.path
+            ip = demo.client_ip(request)
+            if request.method in ("POST", "PATCH", "PUT", "DELETE"):
+                if path in (f"{API_PREFIX}/auth/register", f"{API_PREFIX}/auth/login"):
+                    budget = demo.allow(f"auth:{ip}", 20, 600)
+                else:
+                    budget = demo.allow(f"write:{ip}", 300, 60)
+            else:
+                budget = demo.allow(f"read:{ip}", 1200, 60)
+            if not budget:
+                return JSONResponse(
+                    status_code=429,
+                    headers={"Retry-After": "30", "X-Request-ID":
+                             getattr(request.state, "request_id", "")},
+                    content={"code": "RATE_LIMITED",
+                             "message": "Too many requests. Slow down for a moment.",
+                             "data": {"retry_after": 30},
+                             "request_id": getattr(request.state, "request_id", "")},
+                )
+        return await call_next(request)
 
     @app.middleware("http")
     async def attach_request_id(request: Request, call_next):

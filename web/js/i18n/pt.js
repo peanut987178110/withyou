@@ -38,6 +38,10 @@ export default {
   'welcome.create': 'Criar seu companheiro',
   'welcome.signin': 'Já tenho uma conta',
   'welcome.note': 'Para adultos, 18+. O WithYou não é terapeuta nem serviço de emergência.',
+  'welcome.demo': 'Experimente agora — sem cadastro',
+  'welcome.demoStarting': 'Abrindo sua demonstração…',
+  'welcome.demoStarted': 'Sua demo está pronta. {name} está esperando.',
+  'welcome.demoNote': 'Uma demo pública. Sessões de convidado duram {hours} horas; depois, a conta e os áudios são apagados.',
 
   /* ----------------------------------------------------------------- auth */
   'auth.name': 'Nome',
@@ -643,6 +647,7 @@ export default {
   'apiError.PACK_NOT_NEEDED': 'Você ainda tem minutos para uma chamada completa. Pacotes abrem quando estiver acabando.',
   'apiError.PACK_IN_USE': 'Este pacote já foi usado, então não pode ser reembolsado.',
   'apiError.REFUND_WINDOW_CLOSED': 'Pacotes podem ser reembolsados em até 7 dias após a compra.',
+  'apiError.RATE_LIMITED': 'Muitas solicitações deste endereço. Espere um momento e tente de novo.',
   /* ---- end voice errors ---- */
 
   /* ------------------------------------------------------------ formatting */

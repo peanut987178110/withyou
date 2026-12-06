@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 
-from .. import billing, content, locales, services
+from .. import billing, content, demo, locales, services
 from ..core import (
     ApiError, connect, create_session, daily_reply_limit, day_bucket,
     ensure_memory_settings, hash_password, is_plus, new_id, now_iso, public_user,
@@ -71,6 +71,40 @@ async def login(request: Request):
         token = create_session(conn, row["id"])
         user = dict(row)
     return ok(request, {"token": token, "user": public_user(user)})
+
+
+@router.post("/demo", status_code=201)
+async def demo_guest(request: Request):
+    """Mint a throwaway account and let the visitor straight in.
+
+    This is the whole point of demo mode: a public URL where a stranger can see
+    the product without inventing an email or learning that `demo1234` exists.
+    The account is real — its own companion, memories and conversation — and it
+    is thrown away on a timer. Outside demo mode the route does not exist, so a
+    production build does not ship an unauthenticated account factory.
+    """
+    if not demo.DEMO_MODE:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    payload = await body(request)
+    if not demo.allow(f"guest:{demo.client_ip(request)}", limit=8, window_seconds=3600):
+        raise ApiError(429, "RATE_LIMITED",
+                       "Too many demo sessions from this address. Try again later.",
+                       {"retry_after": 600})
+    # Cheap enough to run inline, and running it here means an abandoned guest
+    # is collected by the next visitor rather than by a scheduler that a laptop
+    # demo would have to remember to keep alive.
+    demo.housekeeping()
+    with connect() as conn:
+        guest = demo.create_guest(conn, locales.normalise(payload.get("locale")))
+        token = create_session(conn, guest["user_id"])
+        user = dict(conn.execute("SELECT * FROM users WHERE id=?", (guest["user_id"],)).fetchone())
+    return ok(request, {
+        "token": token,
+        "user": public_user(user),
+        "companion_name": guest["name"],
+        "guest": True,
+        "expires_in_hours": demo.GUEST_TTL_HOURS,
+    }, "created", 201)
 
 
 @router.post("/refresh")
@@ -183,6 +217,10 @@ async def meta(request: Request):
         },
         "limits": {"message_chars": 4000, "memories_per_turn": 3},
         "context_budget": content.CONTEXT_BUDGET,
+        # Whether this deployment lets a stranger in without an account — and
+        # for how long, so the landing page can say it rather than surprise
+        # someone when their guest session disappears.
+        "demo": demo.describe(),
         # One real line per supported language, in that language, so the
         # language picker can preview what the companion actually sounds like
         # rather than only naming the locale. Drawn from the same pack the

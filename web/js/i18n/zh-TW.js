@@ -38,6 +38,10 @@ export default {
   'welcome.create': '建立你的夥伴',
   'welcome.signin': '我已經有帳號',
   'welcome.note': '僅限 18 歲以上成人。WithYou 不是心理治療師，也不是緊急求助服務。',
+  'welcome.demo': '直接試用，不用註冊',
+  'welcome.demoStarting': '正在為你開啟示範…',
+  'welcome.demoStarted': '{name} 在等你了，示範已就緒。',
+  'welcome.demoNote': '這是公開示範。訪客帳號保留 {hours} 小時，之後連同語音一併刪除。',
 
   /* ----------------------------------------------------------------- auth */
   'auth.name': '名字',
@@ -643,6 +647,7 @@ export default {
   'apiError.PACK_NOT_NEEDED': '你還夠打一通完整的電話，快用完時才能加時。',
   'apiError.PACK_IN_USE': '這個加時包已經用過了，不能退款。',
   'apiError.REFUND_WINDOW_CLOSED': '加時包只能在購買後 7 天內退款。',
+  'apiError.RATE_LIMITED': '這個位址請求太頻繁了，稍等一下再試。',
   /* ---- end voice errors ---- */
 
   /* ------------------------------------------------------------ formatting */

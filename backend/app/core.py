@@ -102,7 +102,10 @@ CREATE TABLE IF NOT EXISTS users (
   entitlement_end_at TEXT,
   renewal_enabled INTEGER NOT NULL DEFAULT 0,
   proactive_checkins INTEGER NOT NULL DEFAULT 0,
-  trial_used INTEGER NOT NULL DEFAULT 0
+  trial_used INTEGER NOT NULL DEFAULT 0,
+  -- Demo mode: a throwaway account minted on the public landing page. Purged
+  -- on a timer by demo.sweep(); never created outside WITHYOU_DEMO=1.
+  is_guest INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -500,6 +503,8 @@ def init_db() -> None:
 # otherwise the new voice code would read a column that isn't there and fail on
 # every request that touches it.
 _MIGRATIONS: dict[str, list[tuple[str, str]]] = {
+    # Demo mode. Existing installs get the column, defaulting to a real account.
+    "users": [("is_guest", "INTEGER NOT NULL DEFAULT 0")],
     "companions": [("voice_profile", "TEXT NOT NULL DEFAULT '{}'")],
     # v2.4 memory: auto-save by default, with the candidate row kept as an
     # audit trail and a link back to the memory it produced.
@@ -714,11 +719,13 @@ def public_user(user: dict[str, Any]) -> dict[str, Any]:
         "id", "email", "display_name", "created_at", "status", "age_verified", "region", "locale",
         "timezone", "xp", "lumen", "onboarded", "plan_id", "subscription_status",
         "entitlement_end_at", "renewal_enabled", "proactive_checkins", "trial_used",
+        "is_guest",
     )
     out = {k: user.get(k) for k in keys}
     out["age_verified"] = bool(out["age_verified"])
     out["onboarded"] = bool(out["onboarded"])
     out["renewal_enabled"] = bool(out["renewal_enabled"])
+    out["is_guest"] = bool(out.get("is_guest"))
     out["daily_reply_limit"] = daily_reply_limit(user)
     return out
 

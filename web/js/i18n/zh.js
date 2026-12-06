@@ -39,6 +39,10 @@ export default {
   'welcome.create': '创建你的伙伴',
   'welcome.signin': '我已有账号',
   'welcome.note': '仅限 18 岁以上成年人。WithYou 不是心理治疗师，也不是紧急求助服务。',
+  'welcome.demo': '直接试用，不用注册',
+  'welcome.demoStarting': '正在为你打开演示…',
+  'welcome.demoStarted': '{name} 在等你了，演示已就绪。',
+  'welcome.demoNote': '这是公开演示。访客账号保留 {hours} 小时，之后连同语音一起删除。',
 
   /* ----------------------------------------------------------------- auth */
   'auth.name': '名字',
@@ -644,6 +648,7 @@ export default {
   'apiError.PACK_NOT_NEEDED': '你还够打一通完整的电话，快用完时才能加时。',
   'apiError.PACK_IN_USE': '这个加时包已经用过了，不能退款。',
   'apiError.REFUND_WINDOW_CLOSED': '加时包只能在购买后 7 天内退款。',
+  'apiError.RATE_LIMITED': '这个地址请求太频繁了，稍等一下再试。',
   /* ---- end voice errors ---- */
 
   /* ------------------------------------------------------------ formatting */

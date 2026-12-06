@@ -43,6 +43,10 @@ export default {
   'welcome.create': 'Create your companion',
   'welcome.signin': 'I already have an account',
   'welcome.note': 'For adults 18+. WithYou is not a therapist or an emergency service.',
+  'welcome.demo': 'Try it now — no signup',
+  'welcome.demoStarting': 'Opening your demo…',
+  'welcome.demoStarted': 'Your demo is ready. {name} is waiting.',
+  'welcome.demoNote': 'A public demo. Guest sessions last {hours} hours, then the account and its audio are deleted.',
 
   /* ----------------------------------------------------------------- auth */
   'auth.name': 'Name',
@@ -654,6 +658,7 @@ export default {
   'apiError.PACK_NOT_NEEDED': 'You still have enough minutes for a full call. Packs open when you’re running low.',
   'apiError.PACK_IN_USE': 'This pack has been used, so it can’t be refunded.',
   'apiError.REFUND_WINDOW_CLOSED': 'Packs can be refunded within 7 days of purchase.',
+  'apiError.RATE_LIMITED': 'Too many requests from this address. Wait a moment and try again.',
   /* ---- end voice errors ---- */
 
   /* ------------------------------------------------------------ formatting */

@@ -31,10 +31,19 @@ route('welcome', () => html`
       <h1>${t('welcome.title1')}<br>${t('welcome.title2')}</h1>
       <p>${t('welcome.body')}</p>
       <div class="welcome-actions">
-        <button class="btn lg" type="button" data-go="signup">${t('welcome.create')}</button>
-        <button class="btn lg secondary" type="button" data-go="signin">${t('welcome.signin')}</button>
+        ${state.demoMode ? html`
+          <button class="btn lg accent" type="button" data-demo-guest>${t('welcome.demo')}</button>
+          <button class="btn lg secondary" type="button" data-go="signin">${t('welcome.signin')}</button>
+        ` : html`
+          <button class="btn lg" type="button" data-go="signup">${t('welcome.create')}</button>
+          <button class="btn lg secondary" type="button" data-go="signin">${t('welcome.signin')}</button>
+        `}
       </div>
       <p class="welcome-note">${t('welcome.note')}</p>
+      ${state.demoMode ? html`<p class="welcome-note" id="demo-note">
+        ${t('welcome.demoNote', { hours: state.demoTtl })}</p>` : ''}
+      ${state.demoMode ? html`<button class="text-link tiny mt-8" type="button" data-go="signup">
+        ${t('welcome.create')}</button>` : ''}
       <button class="lang-chip" type="button" data-lang-open>
         ${icon('compass')}<span data-lang-name>${currentLanguageName()}</span>
       </button>
@@ -43,8 +52,35 @@ route('welcome', () => html`
   onMount: (root) => {
     const btn = root.querySelector('[data-lang-open]');
     if (btn) btn.addEventListener('click', () => openLanguageSheet());
+    const guest = root.querySelector('[data-demo-guest]');
+    if (guest) guest.addEventListener('click', () => startGuest(guest));
   },
 });
+
+/**
+ * Open a guest session.
+ *
+ * The server mints an account, a companion, two memories and a short
+ * conversation, so the visitor lands in a living app rather than in a setup
+ * wizard — which is the whole difference between "trying the demo" and "being
+ * asked to do homework first".
+ */
+async function startGuest(btn) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = t('welcome.demoStarting');
+  try {
+    const data = await api.post('/auth/demo', { locale: locale() });
+    setToken(data.token);
+    await afterAuth();
+    toast(t('welcome.demoStarted', { name: data.companion_name }), 'good');
+  } catch (err) {
+    const msg = err instanceof ApiFailure ? (err.display || err.message) : t('auth.errGeneric');
+    toast(msg);
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
 
 function currentLanguageName() {
   const hit = LANGUAGES.find((l) => l.code === locale());
