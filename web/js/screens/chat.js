@@ -20,6 +20,7 @@ import { html, raw, icon, toast, clockTime, shortDate, openSheet } from '../dom.
 import { state, route, go, loadSession } from '../state.js';
 import { tabbar, loadingBlock } from '../ui.js';
 import { t } from '../i18n.js';
+import { companionChip } from '../avatar.js';
 import {
   startRecording as startAudioRecording,
   playAudio,
@@ -287,7 +288,7 @@ route('chat', async () => {
   return html`
   <div class="screen">
     <div class="chat-head">
-      <div class="avatar">${name[0] ? name[0].toUpperCase() : 'W'}</div>
+      ${companionChip(state.companion && state.companion.avatar)}
       <div class="who">
         <b>${name}</b>
         <small>${t('chat.subtitle')}</small>

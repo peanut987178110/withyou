@@ -7,9 +7,9 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 
-from .. import billing, content, locales, services
+from .. import billing, content, demo, image_store, locales, services
 from ..core import (
-    ApiError, connect, create_session, daily_reply_limit, day_bucket,
+    API_PREFIX, ApiError, connect, create_session, daily_reply_limit, day_bucket,
     ensure_memory_settings, hash_password, is_plus, new_id, now_iso, public_user,
     require_user, revoke_sessions, user_from_token, verify_password, bearer_token,
 )
@@ -73,6 +73,40 @@ async def login(request: Request):
     return ok(request, {"token": token, "user": public_user(user)})
 
 
+@router.post("/demo", status_code=201)
+async def demo_guest(request: Request):
+    """Mint a throwaway account and let the visitor straight in.
+
+    This is the whole point of demo mode: a public URL where a stranger can see
+    the product without inventing an email or learning that `demo1234` exists.
+    The account is real — its own companion, memories and conversation — and it
+    is thrown away on a timer. Outside demo mode the route does not exist, so a
+    production build does not ship an unauthenticated account factory.
+    """
+    if not demo.DEMO_MODE:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    payload = await body(request)
+    if not demo.allow(f"guest:{demo.client_ip(request)}", limit=8, window_seconds=3600):
+        raise ApiError(429, "RATE_LIMITED",
+                       "Too many demo sessions from this address. Try again later.",
+                       {"retry_after": 600})
+    # Cheap enough to run inline, and running it here means an abandoned guest
+    # is collected by the next visitor rather than by a scheduler that a laptop
+    # demo would have to remember to keep alive.
+    demo.housekeeping()
+    with connect() as conn:
+        guest = demo.create_guest(conn, locales.normalise(payload.get("locale")))
+        token = create_session(conn, guest["user_id"])
+        user = dict(conn.execute("SELECT * FROM users WHERE id=?", (guest["user_id"],)).fetchone())
+    return ok(request, {
+        "token": token,
+        "user": public_user(user),
+        "companion_name": guest["name"],
+        "guest": True,
+        "expires_in_hours": demo.GUEST_TTL_HOURS,
+    }, "created", 201)
+
+
 @router.post("/refresh")
 async def refresh(request: Request):
     user = require_user(request)
@@ -91,6 +125,121 @@ async def logout(request: Request):
         conn.execute("UPDATE sessions SET revoked=1 WHERE token=? AND user_id=?",
                      (token, user["id"]))
     return ok(request, {"revoked": True})
+
+
+# --------------------------------------------------------------- your avatar
+# Three states, stored as one JSON object on the user row:
+#   {"kind":"initials"}                     the default, initials in a circle
+#   {"kind":"drawn", hair, hair_color, skin, bg}
+#   {"kind":"photo", key, url}              an uploaded picture
+#
+# The photo bytes never enter this column — only the key. See image_store for
+# why, and for how the public image URL works without a token.
+
+def _avatar_payload(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            raw = {}
+    if not isinstance(raw, dict) or not raw:
+        return {"kind": "initials"}
+    kind = raw.get("kind")
+    if kind == "photo" and isinstance(raw.get("key"), str):
+        return {"kind": "photo", "key": raw["key"], "url": raw.get("url") or
+                f"{API_PREFIX}/avatars/{raw['key']}"}
+    if kind == "drawn":
+        return {"kind": "drawn", **content.normalise_avatar(raw)}
+    return {"kind": "initials"}
+
+
+@router.post("/avatar", status_code=201)
+async def upload_avatar(request: Request):
+    """Take a photo as raw bytes, downscaled by the client before it gets here.
+
+    Same reasoning as the voice-note upload: a JPEG is binary, and base64 would
+    inflate it by a third for no gain. The type is decided by the magic number,
+    not the `Content-Type` header — this file is served back to browsers.
+    """
+    user = require_user(request)
+    data = await request.body()
+    if not data:
+        raise ApiError(400, "VALIDATION_ERROR", "The image was empty.")
+    if len(data) > image_store.MAX_BYTES:
+        raise ApiError(413, "IMAGE_TOO_LARGE", "That photo is too large to keep.")
+    try:
+        stored = image_store.save(user["id"], data)
+    except ValueError as exc:
+        raise ApiError(400, "UNSUPPORTED_IMAGE",
+                       "Use a JPEG, PNG or WebP image.") from exc
+
+    previous = None
+    with connect() as conn:
+        row = conn.execute("SELECT avatar FROM users WHERE id=?", (user["id"],)).fetchone()
+        old = _avatar_payload(row["avatar"] if row else None)
+        if old.get("kind") == "photo":
+            previous = old.get("key")
+        payload = {"kind": "photo", "key": stored["key"], "url": stored["url"]}
+        conn.execute("UPDATE users SET avatar=? WHERE id=?",
+                     (json.dumps(payload, ensure_ascii=False), user["id"]))
+    # Replacing a photo removes the old file; leaving it behind would keep every
+    # picture the person ever tried, forever.
+    if previous and previous != stored["key"]:
+        image_store.delete(previous)
+    return ok(request, {"avatar": payload, "bytes": stored["bytes"]}, "created", 201)
+
+
+@router.patch("/avatar")
+async def set_avatar(request: Request):
+    """Pick a drawn look, or go back to initials. Photos go through POST."""
+    user = require_user(request)
+    payload = await body(request)
+    kind = str(payload.get("kind") or "").strip()
+    if kind == "initials":
+        new = {"kind": "initials"}
+    elif kind == "drawn":
+        new = {"kind": "drawn", **content.normalise_avatar(payload)}
+    elif kind == "photo":
+        # Re-selecting a photo the account already has, without re-uploading.
+        key = str(payload.get("key") or "")
+        if not image_store.KEY_RE.match(key):
+            raise ApiError(400, "VALIDATION_ERROR", "Unknown photo.")
+        if image_store.open_bytes(key) is None:
+            raise ApiError(404, "NOT_FOUND", "That photo is no longer stored.")
+        new = {"kind": "photo", "key": key, "url": f"{API_PREFIX}/avatars/{key}"}
+    else:
+        raise ApiError(400, "VALIDATION_ERROR",
+                       "Choose `drawn`, `photo` or `initials`.")
+
+    previous = None
+    with connect() as conn:
+        row = conn.execute("SELECT avatar FROM users WHERE id=?", (user["id"],)).fetchone()
+        old = _avatar_payload(row["avatar"] if row else None)
+        if old.get("kind") == "photo" and new.get("key") != old.get("key"):
+            previous = old.get("key")
+        conn.execute("UPDATE users SET avatar=? WHERE id=?",
+                     (json.dumps(new, ensure_ascii=False), user["id"]))
+    if previous:
+        image_store.delete(previous)
+    return ok(request, {"avatar": new})
+
+
+@account_router.get("/avatars/{key}")
+async def avatar_image(key: str):
+    """Serve a profile photo.
+
+    Unauthenticated on purpose: `<img src>` cannot send an Authorization header,
+    and this app has no cookie session. The defence is the key — 24 random hex
+    characters, unlisted, and only reachable if someone was given the URL. That
+    is the same trade every CDN-backed avatar makes.
+    """
+    found = image_store.open_bytes(key)
+    if not found:
+        raise ApiError(404, "NOT_FOUND", "Image not found.")
+    data, mime = found
+    from fastapi.responses import Response
+    return Response(content=data, media_type=mime,
+                    headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 @router.post("/attestation")
@@ -132,6 +281,16 @@ async def me(request: Request):
         if comp:
             companion = dict(comp)
             companion["traits"] = json.loads(companion["traits"] or "[]")
+            # Both of these are JSON strings in the row and objects on the wire.
+            # Missing this here meant the chat rendered her face from a string
+            # and fell back to the default — the look saved, but never showed.
+            for field in ("avatar", "voice_profile"):
+                raw_field = companion.get(field)
+                if isinstance(raw_field, str):
+                    try:
+                        companion[field] = json.loads(raw_field) if raw_field else {}
+                    except json.JSONDecodeError:
+                        companion[field] = {}
             companion["level"] = services.level_info(fresh["xp"])
         usage = conn.execute(
             "SELECT * FROM usage_daily WHERE user_id=? AND bucket=?",
@@ -183,6 +342,20 @@ async def meta(request: Request):
         },
         "limits": {"message_chars": 4000, "memories_per_turn": 3},
         "context_budget": content.CONTEXT_BUDGET,
+        # The wardrobe of the face. Sent with `/meta` so the picker renders the
+        # same list the server will validate against, and so adding a hair
+        # colour later is a server change rather than a client release.
+        "avatar_options": {
+            "hair": content.AVATAR_HAIR,
+            "hair_color": content.AVATAR_HAIR_COLOR,
+            "skin": content.AVATAR_SKIN,
+            "bg": content.AVATAR_BG,
+            "default": content.AVATAR_DEFAULT,
+        },
+        # Whether this deployment lets a stranger in without an account — and
+        # for how long, so the landing page can say it rather than surprise
+        # someone when their guest session disappears.
+        "demo": demo.describe(),
         # One real line per supported language, in that language, so the
         # language picker can preview what the companion actually sounds like
         # rather than only naming the locale. Drawn from the same pack the

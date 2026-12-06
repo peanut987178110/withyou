@@ -82,6 +82,76 @@ _TRAIT_VOICE_GENDER = {
     "Playful": "f", "Witty": "n", "Direct": "m",
 }
 
+# --------------------------------------------------------------- appearance
+# The companion is drawn, not photographed: these four choices are the whole
+# avatar, and every place that paints her reads the same four ids.
+#
+# They are deliberately independent — hair style does not decide skin tone, and
+# neither decides the background — because "pick one of six pre-made faces" is
+# not what people mean by changing an avatar; they mean choosing what they look
+# at. 5 × 6 × 5 × 6 is 900 combinations out of four short lists, and the client
+# never has to ship a single image.
+AVATAR_HAIR = [
+    {"id": "bob", "name": "Bob"},
+    {"id": "long", "name": "Long"},
+    {"id": "bun", "name": "Bun"},
+    {"id": "curls", "name": "Curls"},
+    {"id": "short", "name": "Crop"},
+]
+
+AVATAR_HAIR_COLOR = [
+    {"id": "espresso", "name": "Espresso", "from": "#3a2b33", "to": "#86586a"},
+    {"id": "ink", "name": "Ink", "from": "#20222c", "to": "#4c5268"},
+    {"id": "auburn", "name": "Auburn", "from": "#6d3b2a", "to": "#a9603f"},
+    {"id": "plum", "name": "Plum", "from": "#4b2a4e", "to": "#8a5a86"},
+    {"id": "sand", "name": "Sand", "from": "#8a6b45", "to": "#c9a271"},
+    {"id": "silver", "name": "Silver", "from": "#8f8f9c", "to": "#d2d3dc"},
+]
+
+AVATAR_SKIN = [
+    {"id": "warm", "name": "Warm", "from": "#f0c4ac", "to": "#d99d84"},
+    {"id": "light", "name": "Light", "from": "#f7dac6", "to": "#e2b39b"},
+    {"id": "tan", "name": "Tan", "from": "#dba173", "to": "#b97a52"},
+    {"id": "deep", "name": "Deep", "from": "#9a6242", "to": "#6f4229"},
+    {"id": "olive", "name": "Olive", "from": "#e0b98f", "to": "#bd9166"},
+]
+
+AVATAR_BG = [
+    {"id": "peach", "name": "Peach", "from": "#f6e3d4", "mid": "#e8d6e2", "to": "#b9c1f5"},
+    {"id": "lilac", "name": "Lilac", "from": "#eee7fb", "mid": "#d9d2f2", "to": "#a9a8ef"},
+    {"id": "mint", "name": "Mint", "from": "#eaf4ee", "mid": "#cfe6da", "to": "#a9cfc4"},
+    {"id": "dusk", "name": "Dusk", "from": "#e6e2f2", "mid": "#c3bfe0", "to": "#8e8cc7"},
+    {"id": "sand", "name": "Sand", "from": "#f7efe2", "mid": "#ecdcc4", "to": "#c8ae8b"},
+    {"id": "rose", "name": "Rose", "from": "#fbe9ec", "mid": "#f2d3dc", "to": "#d9a9bf"},
+]
+
+AVATAR_FIELDS = {
+    "hair": [o["id"] for o in AVATAR_HAIR],
+    "hair_color": [o["id"] for o in AVATAR_HAIR_COLOR],
+    "skin": [o["id"] for o in AVATAR_SKIN],
+    "bg": [o["id"] for o in AVATAR_BG],
+}
+
+AVATAR_DEFAULT = {"hair": "bob", "hair_color": "espresso", "skin": "warm", "bg": "peach"}
+
+
+def normalise_avatar(raw: object, fallback: dict | None = None) -> dict:
+    """Coerce whatever arrived into four known ids.
+
+    Unknown values fall back rather than erroring: an avatar is decoration, and
+    a client that sends last release's hair id should still get a face instead
+    of a 400 on every page load.
+    """
+    out = dict(fallback or AVATAR_DEFAULT)
+    if not isinstance(raw, dict):
+        return out
+    for field, allowed in AVATAR_FIELDS.items():
+        value = raw.get(field)
+        if isinstance(value, str) and value in allowed:
+            out[field] = value
+    return out
+
+
 DAILY_ACTIVITIES = [
     {
         "id": "daily_mood_v1", "rule_version": "2026-11-18.1", "kind": "mood",

@@ -26,6 +26,24 @@ import { html, raw, icon, toast, openSheet, confirmSheet, clockTime, timeAgo } f
 import { state, route, go, loadSession, mountGuard, parseHash, renderApp } from '../state.js';
 import { topbar, loadingBlock } from '../ui.js';
 import { t, tf } from '../i18n.js';
+import { avatarStyle, hairClass } from '../avatar.js';
+
+/**
+ * The figure on the call screen is the same person as the portrait, drawn from
+ * the same four ids: the body is a silhouette, but the hair colour and skin tone
+ * come from her look, so a call does not stare at a stranger.
+ */
+function figureStyle() {
+  return avatarStyle((state.companion && state.companion.avatar) || {});
+}
+
+function figureHair() {
+  const av = (state.companion && state.companion.avatar) || {};
+  // Only the hair *shape* thins out at this scale; long and curls read as a
+  // wider head, bob and crop as a tighter one.
+  const shape = av.hair || 'bob';
+  return `fig-${['long', 'curls'].includes(shape) ? 'wide' : shape === 'bun' ? 'bun' : 'neat'}`;
+}
 import {
   openMic,
   recorderFor,
@@ -465,7 +483,7 @@ route('call', async () => {
 
     <div class="call-stage">
       <div class="glow"></div>
-      <div class="figure"></div>
+      <div class="figure ${figureHair()}" style="${figureStyle()}"></div>
       <div class="wave" id="call-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
     </div>
 

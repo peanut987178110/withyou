@@ -6,6 +6,7 @@ import { state, route, go, loadSession, levelLabel, mountGuard } from '../state.
 import { topbar, loadingBlock, subscriptionLabel, walletPills, tabbar } from '../ui.js';
 import { t, tf, locale, LANGUAGES } from '../i18n.js';
 import { openLanguageSheet } from '../language.js';
+import { userAvatar } from '../avatar.js';
 
 /* ---------------------------------------------------------------- profile */
 
@@ -39,7 +40,11 @@ route('profile', async () => {
       ${topbar({ eyebrow: t('profile.eyebrow'), title: t('profile.title') })}
 
       <div class="profile-hero">
-        <div class="profile-avatar">${initials(me.display_name || me.email)}</div>
+        <button class="avatar-edit" type="button" data-go="me-look"
+          aria-label="${t('meLook.title')}">
+          ${userAvatar(me, { size: 'lg' })}
+          <span class="avatar-edit-badge">${icon('edit', 'pen')}</span>
+        </button>
         <h2>${me.display_name || t('common.you')}</h2>
         <p>${comp
           ? t('profile.withDays', { name: comp.name, days: t(since === 1 ? 'profile.days.one' : 'profile.days.other', { count: since }) })
@@ -84,6 +89,16 @@ route('profile', async () => {
       </div>
 
       <div class="settings-group mt-16">
+        <button class="setting" type="button" data-go="me-look">
+          <span class="label">${t('profile.myAvatar')}<small>${t('profile.myAvatarSub')}</small></span>
+          <span class="value">${t('profile.manage')}</span>
+          ${icon('chev', 'chev')}
+        </button>
+        <button class="setting" type="button" data-go="look">
+          <span class="label">${t('profile.companionLook', { name: compName })}<small>${t('profile.companionLookSub')}</small></span>
+          <span class="value">${t('profile.manage')}</span>
+          ${icon('chev', 'chev')}
+        </button>
         <button class="setting" type="button" data-go="relationship">
           <span class="label">${t('profile.relationship')}<small>${t('profile.relationshipSub', { name: compName })}</small></span>
           <span class="value">${relName(comp && comp.relationship_type)}</span>

@@ -102,7 +102,13 @@ CREATE TABLE IF NOT EXISTS users (
   entitlement_end_at TEXT,
   renewal_enabled INTEGER NOT NULL DEFAULT 0,
   proactive_checkins INTEGER NOT NULL DEFAULT 0,
-  trial_used INTEGER NOT NULL DEFAULT 0
+  trial_used INTEGER NOT NULL DEFAULT 0,
+  -- The person's own face: `{"kind":"initials"}` until they pick a drawn look
+  -- (`{"kind":"drawn","hair":…}`) or upload a photo (`{"kind":"photo","key":…}`).
+  avatar TEXT NOT NULL DEFAULT '{}',
+  -- Demo mode: a throwaway account minted on the public landing page. Purged
+  -- on a timer by demo.sweep(); never created outside WITHYOU_DEMO=1.
+  is_guest INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -124,7 +130,11 @@ CREATE TABLE IF NOT EXISTS companions (
   room_id TEXT NOT NULL DEFAULT 'sunlit',
   version INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
-  voice_profile TEXT NOT NULL DEFAULT '{}'
+  voice_profile TEXT NOT NULL DEFAULT '{}',
+  -- How she is drawn: `{"hair","hair_color","skin","bg"}`, all ids from
+  -- content.AVATAR_*. Declared here as well as in the migration below so a
+  -- fresh database and an upgraded one agree.
+  avatar TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE IF NOT EXISTS conversations (
@@ -500,7 +510,11 @@ def init_db() -> None:
 # otherwise the new voice code would read a column that isn't there and fail on
 # every request that touches it.
 _MIGRATIONS: dict[str, list[tuple[str, str]]] = {
-    "companions": [("voice_profile", "TEXT NOT NULL DEFAULT '{}'")],
+    # Demo mode. Existing installs get the column, defaulting to a real account.
+    "users": [("is_guest", "INTEGER NOT NULL DEFAULT 0"),
+              ("avatar", "TEXT NOT NULL DEFAULT '{}'")],
+    "companions": [("voice_profile", "TEXT NOT NULL DEFAULT '{}'"),
+                   ("avatar", "TEXT NOT NULL DEFAULT '{}'")],
     # v2.4 memory: auto-save by default, with the candidate row kept as an
     # audit trail and a link back to the memory it produced.
     "memory_settings": [("confirm_mode", "TEXT NOT NULL DEFAULT 'auto'")],
@@ -714,11 +728,23 @@ def public_user(user: dict[str, Any]) -> dict[str, Any]:
         "id", "email", "display_name", "created_at", "status", "age_verified", "region", "locale",
         "timezone", "xp", "lumen", "onboarded", "plan_id", "subscription_status",
         "entitlement_end_at", "renewal_enabled", "proactive_checkins", "trial_used",
+        "is_guest", "avatar",
     )
     out = {k: user.get(k) for k in keys}
+    # `avatar` is stored as a JSON string (the same choice `voice_profile` made);
+    # the client should not have to parse a string inside JSON twice.
+    raw = out.get("avatar")
+    if isinstance(raw, str):
+        try:
+            out["avatar"] = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            out["avatar"] = {}
+    if not isinstance(out.get("avatar"), dict):
+        out["avatar"] = {}
     out["age_verified"] = bool(out["age_verified"])
     out["onboarded"] = bool(out["onboarded"])
     out["renewal_enabled"] = bool(out["renewal_enabled"])
+    out["is_guest"] = bool(out.get("is_guest"))
     out["daily_reply_limit"] = daily_reply_limit(user)
     return out
 

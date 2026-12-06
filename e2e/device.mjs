@@ -660,6 +660,71 @@ await SHOT('21-profile');
 check(!(await c.evaluate(`/\\[object Object\\]/.test(document.getElementById('app').innerText)`)),
   'no [object Object] on profile');
 
+/* ============================================================= 头像 == */
+
+/* 头像在设备上要能真的换：点自己的头像进编辑页、选肤色和发型、保存；
+   再去改伴侣的样子。断的是"点得动 + 真的变了 + 存到了账号上"。 */
+const meKind = await c.evaluate(
+  `(document.querySelector('.avatar-edit .user-avatar')||{}).dataset?.avatarKind || ''`);
+check(meKind === 'initials', 'a new account shows its initials', { meKind });
+
+await TAP('.avatar-edit', 900);
+await c.waitFor("document.querySelector('#me-list')", 20000);
+check((await HASH()) === '#/me-look', 'tapping your own avatar opens the editor', { hash: await HASH() });
+const meSwatches = await COUNT('#me-list [data-pick]');
+check(meSwatches >= 18, 'the editor offers every part of the face on device', { meSwatches });
+
+await TAP('#me-list [data-pick="skin"][data-value="tan"]', 240);
+await TAP('#me-list [data-pick="hair"][data-value="bun"]', 240);
+const pressed = await c.evaluate(
+  `document.querySelector('#me-list [data-pick="hair"][data-value="bun"]').getAttribute('aria-pressed')`);
+check(pressed === 'true', 'a chosen swatch shows as selected', { pressed });
+await TAP('#me-drawn', 1100);
+await c.waitFor("document.querySelector('.profile-hero')", 20000);
+const drawnKind = await c.evaluate(`document.querySelector('.avatar-edit .user-avatar').dataset.avatarKind`);
+check(drawnKind === 'drawn', 'your own avatar can be drawn', { drawnKind });
+const savedMe = await c.evaluate(`(async () => {
+  const base = (document.querySelector('meta[name=wy-api]') || {}).content || '/api/v1';
+  const t = localStorage.getItem('wy_token') || '';
+  const r = await fetch(base + '/auth/me', { headers: { Authorization: 'Bearer ' + t } });
+  return (await r.json()).data.user.avatar;
+})()`);
+check(savedMe && savedMe.kind === 'drawn' && savedMe.hair === 'bun' && savedMe.skin === 'tan',
+  'the drawn avatar is saved on the account, not just in the DOM', savedMe);
+await SHOT('21a-profile-drawn');
+
+/* 她的样子：换发型要当场重绘，并且存住 */
+await TAP('.setting[data-go="look"]', 900);
+await c.waitFor("document.querySelector('#look-list')", 20000);
+check((await HASH()) === '#/look', 'her look page opens from profile', { hash: await HASH() });
+const lookBefore = await c.evaluate(`(document.querySelector('#look-stage .portrait')||{}).className || ''`);
+await TAP('#look-list [data-pick="hair"][data-value="long"]', 320);
+const lookAfter = await c.evaluate(`(document.querySelector('#look-stage .portrait')||{}).className || ''`);
+check(/p-hair-long/.test(lookAfter) && lookAfter !== lookBefore,
+  'changing her hair repaints the portrait on device', { lookBefore, lookAfter });
+await sleep(900);
+const savedLook = await c.evaluate(`(async () => {
+  const base = (document.querySelector('meta[name=wy-api]') || {}).content || '/api/v1';
+  const t = localStorage.getItem('wy_token') || '';
+  const r = await fetch(base + '/auth/me', { headers: { Authorization: 'Bearer ' + t } });
+  return (await r.json()).data.companion.avatar;
+})()`);
+check(savedLook && savedLook.hair === 'long', 'her new look is saved on the companion', savedLook);
+await SHOT('21b-look-page');
+await TAP('#look-done', 900);
+await c.waitFor("document.querySelector('.profile-hero')", 20000);
+
+/* 聊天头像是她本人，不是名字首字母 */
+await c.evaluate(`location.hash = '#/chat'`);
+await c.waitFor("document.querySelector('.chat-head .avatar')", 20000);
+await sleep(600);
+const chipDrawn = await c.evaluate(
+  `document.querySelector('.chat-head .avatar').classList.contains('avatar-drawn')`);
+check(chipDrawn, 'the chat header draws her face, not her initial');
+await c.evaluate(`location.hash = '#/profile'`);
+await c.waitFor("document.querySelector('.profile-hero')", 20000);
+await sleep(500);
+
 /* 主动问候开关 */
 const beforeToggle = await c.evaluate(`document.querySelector('[data-toggle="checkins"] [data-switch]').getAttribute('aria-checked')`);
 await TAP('[data-toggle="checkins"]', 900);
@@ -829,6 +894,16 @@ await sleep(700);
 await SHOT('23-plus');
 const plans = await COUNT('[data-plan]');
 check(plans >= 2, 'subscription plans listed', { plans });
+
+/* 右上角的 ✦ 装饰曾经盖住关闭按钮：手指点在按钮上，命中的其实是 hero，
+ * "查看权益"进去就出不来。TAP 会做命中测试，被盖住时会当场报错。 */
+await TAP('.plus-hero [data-go="profile"]', 900);
+await c.waitFor(`location.hash === '#/profile'`, 15000);
+check((await HASH()) === '#/profile', 'the benefits page closes with its top-right button',
+  { hash: await HASH() });
+await TAP('[data-go="plus"]', 1100);
+await c.waitFor("document.querySelector('#plus-buy')", 20000);
+await sleep(500);
 
 /* 切到年付再买 */
 await TAP('#plan-yearly', 400);

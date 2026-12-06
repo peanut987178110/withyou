@@ -393,6 +393,108 @@ try {
   log(true, 'companion created, landed in chat');
   await shot(page, '05-chat-empty');
 
+  /* 4b. Her face and yours. The create screen offers the four parts, the
+   *     chat header draws the chosen face as a chip, and both are editable
+   *     afterwards — hers on #/look, yours on #/me-look. */
+  const chip = await page.evaluate(() => {
+    const a = document.querySelector('.chat-head .avatar');
+    return a ? { drawn: a.classList.contains('avatar-drawn'), cls: a.className } : null;
+  });
+  log(!!chip && chip.drawn, 'the chat header draws the companion, not her initial', chip);
+
+  const chips = await page.evaluate(() => {
+    const p = document.querySelector('.chat-head .avatar [class="mini"] .hair');
+    return p ? getComputedStyle(p).backgroundImage : '';
+  });
+  log(/gradient/.test(chips), 'the chip carries her hair colour', { chips: chips.slice(0, 40) });
+
+  await goto(page, 'profile', '.profile-hero');
+  const avatarKind = await page.getAttribute('.avatar-edit .user-avatar', 'data-avatar-kind');
+  log(avatarKind === 'initials', 'a new account starts with initials', { avatarKind });
+  await page.click('.avatar-edit');
+  await settle(page, 700);
+  const meHash = await page.evaluate(() => location.hash);
+  log(meHash === '#/me-look', 'tapping your avatar opens the avatar editor', { meHash });
+
+  const meSwatches = await page.$$('#me-list [data-pick]');
+  log(meSwatches.length >= 18, 'the editor offers every part of the face', { count: meSwatches.length });
+  await page.click('#me-list [data-pick="skin"][data-value="tan"]');
+  await page.click('#me-list [data-pick="hair"][data-value="bun"]');
+  await page.click('#me-drawn');
+  await page.waitForFunction(() => location.hash === '#/profile', { timeout: 8000 });
+  const drawnKind = await page.getAttribute('.avatar-edit .user-avatar', 'data-avatar-kind');
+  log(drawnKind === 'drawn', 'your own avatar can be drawn, not just initials', { drawnKind });
+
+  const savedMe = await page.evaluate(async () => {
+    const token = localStorage.getItem('wy_token') || '';
+    const res = await fetch('/api/v1/auth/me', { headers: { Authorization: 'Bearer ' + token } });
+    return (await res.json()).data.user.avatar;
+  });
+  log(savedMe && savedMe.kind === 'drawn' && savedMe.hair === 'bun' && savedMe.skin === 'tan',
+    'the drawn avatar survives a reload (it is on the account)', savedMe);
+
+  // A photo is a real upload: build a PNG in the page, hand it to the input.
+  await goto(page, 'me-look', '#me-stage');
+  const dataUrl = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 240; c.height = 180;
+    const g = c.getContext('2d');
+    g.fillStyle = '#5968ef'; g.fillRect(0, 0, 240, 180);
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(120, 90, 52, 0, Math.PI * 2); g.fill();
+    return c.toDataURL('image/png');
+  });
+  await page.setInputFiles('#me-file', {
+    name: 'me.png', mimeType: 'image/png', buffer: Buffer.from(dataUrl.split(',')[1], 'base64'),
+  });
+  await page.waitForFunction(() => !!document.querySelector('#me-stage img'), { timeout: 10000 })
+    .catch(() => {});
+  const photoSrc = await page.evaluate(() => {
+    const img = document.querySelector('#me-stage img');
+    return img ? img.getAttribute('src') : '';
+  });
+  log(/\/avatars\/[0-9a-f]{24}\.(jpg|png|webp)$/.test(photoSrc || ''),
+    'an uploaded photo is shown from its file URL, not inline base64', { photoSrc: photoSrc.slice(0, 44) });
+  if (photoSrc) {
+    const img = await page.request.get(BASE + photoSrc);
+    log(img.status() === 200 && /^image\//.test(img.headers()['content-type'] || ''),
+      'the photo URL serves an image without a token', {
+        status: img.status(), type: img.headers()['content-type'],
+      });
+  }
+  await goto(page, 'profile', '.profile-hero');
+  const photoKind = await page.getAttribute('.avatar-edit .user-avatar', 'data-avatar-kind');
+  log(photoKind === 'photo', 'the profile shows the uploaded photo', { photoKind });
+  await shot(page, '04b-avatar');
+
+  // Her look: change the hair, it repaints at once and persists.
+  await goto(page, 'look', '#look-list');
+  const beforeLook = await page.evaluate(() => {
+    const p = document.querySelector('#look-stage .portrait');
+    return p ? p.className : '';
+  });
+  await page.click('#look-list [data-pick="hair"][data-value="long"]');
+  await page.click('#look-list [data-pick="hair_color"][data-value="silver"]');
+  await settle(page, 900);
+  const afterLook = await page.evaluate(() => {
+    const p = document.querySelector('#look-stage .portrait');
+    return p ? p.className : '';
+  });
+  log(/p-hair-long/.test(afterLook) && afterLook !== beforeLook,
+    'changing her hair repaints the portrait immediately', { before: beforeLook, after: afterLook });
+  const lookSaved = await page.evaluate(async () => {
+    const token = localStorage.getItem('wy_token') || '';
+    const res = await fetch('/api/v1/auth/me', { headers: { Authorization: 'Bearer ' + token } });
+    return (await res.json()).data.companion.avatar;
+  });
+  log(lookSaved.hair === 'long' && lookSaved.hair_color === 'silver',
+    'her new look is saved on the companion', lookSaved);
+  await page.click('#look-done');
+  await page.waitForFunction(() => location.hash === '#/profile', { timeout: 8000 })
+    .catch(() => {});
+  await shot(page, '04c-look');
+
+  await goto(page, 'chat', '#composer');
+
   /* -------------------------------------------------------------- 5. chat */
   await sendMessage(page, 'Hey Mia, I had a long day but I made it through.');
   const bubbles = await page.$$eval('.msg', (n) => n.length);
@@ -701,6 +803,16 @@ try {
 
   // Pro is sold: the store lists it, and the plan page offers it to anyone
   // not already subscribed.
+  await goto(page, 'plus', '.plus-hero');
+  // The decorative ✦ is a positioned pseudo-element, so it used to paint over
+  // the close button: a real tap hit the hero, and "View benefits" became a
+  // dead end. Playwright's click performs the same hit test a finger does.
+  const plusClose = await page.click('.plus-hero [data-go="profile"]', { timeout: 4000 })
+    .then(() => true).catch(() => false);
+  await settle(page, 500);
+  const plusBack = await page.evaluate(() => location.hash);
+  log(plusClose && plusBack === '#/profile',
+    'the benefits page closes with its top-right button', { plusClose, plusBack });
   await goto(page, 'plus', '.plus-hero');
   const proOffer = await page.evaluate(async () => {
     const sub = await fetch('/api/v1/subscription', {
@@ -1093,6 +1205,7 @@ try {
     ['wardrobe', '.stage'],
     ['rooms', '.room-card'],
     ['voice', '.voice-quota'],
+    ['look', '#look-list'],
     ['call', '.call-screen'],
     ['chat', '#composer'],
   ];

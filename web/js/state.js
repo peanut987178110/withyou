@@ -20,6 +20,7 @@ export const state = {
   online: navigator.onLine !== false,
   bootError: null,
   demoMode: false,
+  demoTtl: 12,
 };
 
 /**
@@ -190,6 +191,11 @@ export async function loadSession() {
 export async function loadMeta() {
   if (state.meta) return state.meta;
   state.meta = await api.get('/meta');
+  // Seeded from the server rather than baked in: the same build runs as a
+  // private app and as a public demo, and only the server knows which.
+  const demo = state.meta && state.meta.demo;
+  state.demoMode = !!(demo && demo.enabled);
+  state.demoTtl = (demo && demo.guest_ttl_hours) || 12;
   return state.meta;
 }
 

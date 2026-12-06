@@ -168,14 +168,16 @@
   position: absolute; left: 12px; top: 0;
   width: 148px; height: 168px;
   border-radius: 50% 50% 44% 44%;
-  background: linear-gradient(145deg, #3a2b33, #6d4655 70%, #86586a);
+  background: linear-gradient(145deg, var(--hair-a, #3a2b33), var(--hair-b, #86586a));
+  transition: background .3s, height .3s, border-radius .3s;
 }
 .portrait .face {
   position: absolute; left: 38px; top: 26px;
   width: 96px; height: 112px;
   border-radius: 50%;
-  background: linear-gradient(140deg, #f0c4ac, #d99d84);
+  background: linear-gradient(140deg, var(--skin-a, #f0c4ac), var(--skin-b, #d99d84));
   box-shadow: inset -6px -8px 18px rgba(160,96,74,.22);
+  transition: background .3s;
 }
 .portrait .body {
   position: absolute; left: 20px; top: 124px;
@@ -194,6 +196,30 @@
   color: rgba(255,255,255,.9); font-size: 22px;
   animation: twinkle 3.6s ease-in-out infinite;
 }
+
+/* Hair shapes. Only the top mass changes: the face, body and collar are the
+   same at every size, so a new style is four lines, not another drawing. */
+.portrait.p-hair-long .hair {
+  top: -10px; left: 8px; width: 156px; height: 218px;
+  border-radius: 50% 50% 38% 38%;
+}
+.portrait.p-hair-bun .hair { top: -30px; height: 190px; border-radius: 46% 46% 44% 44%; }
+.portrait.p-hair-bun .hair::after {
+  content: ""; position: absolute; left: 50%; top: -26px;
+  transform: translateX(-50%);
+  width: 62px; height: 62px; border-radius: 50%;
+  background: inherit;
+}
+.portrait.p-hair-curls .hair { border-radius: 48% 48% 40% 40%; }
+.portrait.p-hair-curls .hair::before,
+.portrait.p-hair-curls .hair::after {
+  content: ""; position: absolute; border-radius: 50%;
+  width: 54px; height: 54px; background: inherit;
+}
+.portrait.p-hair-curls .hair::before { left: -10px; top: 62px; }
+.portrait.p-hair-curls .hair::after { right: -10px; top: 62px; }
+.portrait.p-hair-short .hair { top: 12px; height: 132px; border-radius: 52% 52% 30% 30%; }
+.portrait.p-hair-short .face { top: 34px; }
 
 /* -------------------------------------------------------------- home hero */
 
@@ -923,10 +949,15 @@
   position: relative;
   overflow: hidden;
 }
+/* Decorative glyph only. Without this it paints above the in-flow close
+   button (a positioned pseudo-element sorts later), and the top-right corner
+   of the hero swallows every tap — "View benefits" became a dead end. */
 .plus-hero::after {
   content: "✦"; position: absolute; right: -6px; top: 18px;
   font-size: 108px; opacity: .13;
+  pointer-events: none;
 }
+.plus-hero .row { position: relative; z-index: 1; }
 .plus-hero .eyebrow { color: #d8d9ff; }
 .plus-hero h1 {
   font-family: var(--serif); font-weight: 400; font-size: 38px;
@@ -1159,3 +1190,146 @@
 .receipt-row.source { padding-inline-start: 12px; font-size: 12px; opacity: .8; }
 .call-receipt .receipt-flag { color: rgba(232,233,255,.78); }
 .pack-row { align-items: center; }
+
+/* ------------------------------------------------------------- avatars */
+/* Her look is four ids (hair, hair colour, skin, background). Everything here
+   reads the same custom properties, so the chip in the chat header, the stage
+   in the wardrobe and the frame on the call screen are the same person. */
+
+.look-list { display: flex; flex-direction: column; gap: 14px; margin-top: 8px; }
+.look-list.compact { gap: 10px; margin: 4px 0 18px; }
+.look-list.muted { opacity: .45; }
+.look-label {
+  font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--muted); margin-bottom: 7px;
+}
+.look-swatches { display: flex; flex-wrap: wrap; gap: 9px; }
+
+.look-swatch {
+  width: 46px; height: 46px; border-radius: 14px; padding: 0;
+  border: 2px solid transparent; background: var(--surface-sunk, #f0eef6);
+  display: grid; place-items: center; overflow: hidden; position: relative;
+}
+.look-swatch.on { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(89,104,239,.18); }
+.look-swatch.color-swatch {
+  background: linear-gradient(145deg, var(--sw-a), var(--sw-b));
+  border-radius: 50%; width: 38px; height: 38px;
+}
+.look-swatch.bg-swatch {
+  background: linear-gradient(150deg, var(--sw-a), var(--sw-b) 52%, var(--sw-c));
+  border-radius: 50%; width: 38px; height: 38px;
+}
+.look-swatch .thumb {
+  position: relative; width: 30px; height: 34px; display: block;
+  background: linear-gradient(150deg, var(--bg-a, #f6e3d4), var(--bg-c, #b9c1f5));
+  border-radius: 10px; overflow: hidden;
+}
+.look-swatch .thumb .th-hair {
+  position: absolute; left: 5px; top: 3px; width: 20px; height: 22px;
+  border-radius: 50% 50% 40% 40%;
+  background: linear-gradient(145deg, var(--hair-a), var(--hair-b));
+}
+.look-swatch .thumb .th-face {
+  position: absolute; left: 8px; top: 8px; width: 14px; height: 16px; border-radius: 50%;
+  background: linear-gradient(140deg, var(--skin-a), var(--skin-b));
+}
+
+/* Hair shapes at chip scale. */
+.thumb.p-hair-long .th-hair { height: 28px; border-radius: 50% 50% 34% 34%; }
+.thumb.p-hair-bun .th-hair { height: 24px; }
+.thumb.p-hair-bun .th-hair::after {
+  content: ""; position: absolute; left: 50%; top: -6px; transform: translateX(-50%);
+  width: 11px; height: 11px; border-radius: 50%; background: inherit;
+}
+.thumb.p-hair-curls .th-hair { border-radius: 46% 46% 40% 40%; }
+.thumb.p-hair-short .th-hair { top: 6px; height: 17px; border-radius: 52% 52% 26% 26%; }
+
+/* Small face for chips (chat header) and the user's own drawn avatar. */
+.avatar-drawn, .user-avatar.user-drawn {
+  background: linear-gradient(150deg, var(--bg-a), var(--bg-c));
+  padding: 0; overflow: hidden;
+}
+.avatar-drawn .mini, .user-drawn .mini {
+  position: relative; display: block; width: 100%; height: 100%;
+}
+.avatar-drawn .mini .hair, .user-drawn .mini .hair {
+  position: absolute; left: 18%; top: 8%; width: 64%; height: 62%;
+  border-radius: 50% 50% 42% 42%;
+  background: linear-gradient(145deg, var(--hair-a), var(--hair-b));
+}
+.avatar-drawn .mini .face, .user-drawn .mini .face {
+  position: absolute; left: 30%; top: 26%; width: 40%; height: 44%; border-radius: 50%;
+  background: linear-gradient(140deg, var(--skin-a), var(--skin-b));
+}
+.avatar-drawn.p-hair-long .mini .hair, .user-drawn.p-hair-long .mini .hair { height: 82%; }
+.avatar-drawn.p-hair-bun .mini .hair::after, .user-drawn.p-hair-bun .mini .hair::after {
+  content: ""; position: absolute; left: 50%; top: -22%; transform: translateX(-50%);
+  width: 34%; height: 34%; border-radius: 50%; background: inherit;
+}
+.avatar-drawn.p-hair-curls .mini .hair::before,
+.avatar-drawn.p-hair-curls .mini .hair::after,
+.user-drawn.p-hair-curls .mini .hair::before,
+.user-drawn.p-hair-curls .mini .hair::after {
+  content: ""; position: absolute; width: 34%; height: 34%; border-radius: 50%;
+  background: inherit; top: 52%;
+}
+.avatar-drawn.p-hair-curls .mini .hair::before, .user-drawn.p-hair-curls .mini .hair::before { left: -8%; }
+.avatar-drawn.p-hair-curls .mini .hair::after, .user-drawn.p-hair-curls .mini .hair::after { right: -8%; }
+.avatar-drawn.p-hair-short .mini .hair, .user-drawn.p-hair-short .mini .hair {
+  top: 16%; height: 46%; border-radius: 52% 52% 28% 28%;
+}
+
+/* Your avatar, at three sizes. */
+.user-avatar {
+  display: inline-grid; place-items: center; overflow: hidden;
+  border-radius: 50%; flex: none;
+  background: linear-gradient(145deg, #cbc9fb, #f2c1ab);
+  font-family: var(--serif); color: #4a4560;
+}
+.user-avatar.sm { width: 34px; height: 34px; font-size: 13px; }
+.user-avatar.md { width: 56px; height: 56px; font-size: 20px; }
+.user-avatar.lg { width: 78px; height: 78px; font-size: 30px; }
+.user-avatar.xl { width: 120px; height: 120px; font-size: 44px; }
+.user-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.avatar-edit {
+  position: relative; border: 0; background: none; padding: 0;
+  display: inline-block; line-height: 0;
+}
+.avatar-edit-badge {
+  position: absolute; right: -2px; bottom: -2px;
+  width: 26px; height: 26px; border-radius: 50%;
+  background: var(--accent); color: #fff;
+  display: grid; place-items: center;
+  border: 2px solid var(--paper);
+  box-shadow: 0 2px 6px rgba(30,30,60,.18);
+}
+.avatar-edit-badge svg { width: 13px; height: 13px; }
+.profile-avatar { display: none; }
+
+.me-avatar-stage { display: flex; justify-content: center; padding: 14px 0 4px; }
+.me-avatar-stage .user-avatar.xl { box-shadow: 0 10px 30px rgba(60,58,110,.16); }
+
+/* The call figure reads the same variables. */
+.call-stage .figure::before {
+  background: linear-gradient(135deg, var(--skin-a, #efc0a3), var(--skin-b, #cf9179));
+}
+.call-stage .figure::after {
+  background: linear-gradient(140deg, var(--hair-a, #3a2a31), var(--hair-b, #6c4653));
+}
+.call-stage .figure.fig-wide::after { left: 18px; width: 148px; }
+.call-stage .figure.fig-bun::after { top: -92px; height: 176px; }
+.call-stage .figure.fig-bun::before { top: -44px; }
+
+/* And so does the silhouette on the home hero. */
+.home-hero .person::before {
+  background: linear-gradient(135deg, var(--skin-a, #f0bd9e), var(--skin-b, #c9816d));
+}
+.home-hero .person::after {
+  background: linear-gradient(130deg, var(--hair-a, #3f2b33), var(--hair-b, #7a4f5d));
+}
+
+/* Space. */
+.space-scene .companion::before {
+  background: linear-gradient(140deg, var(--skin-a, #eec2a8), var(--skin-b, #d29a80));
+}

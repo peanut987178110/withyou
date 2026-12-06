@@ -6,6 +6,7 @@ import json
 import sqlite3
 import threading
 import time
+import zlib
 from typing import Any, AsyncIterator
 
 from . import billing, content, locales, mock_ai, services
@@ -85,6 +86,21 @@ def ensure_conversation(conn: sqlite3.Connection, user: dict[str, Any],
     return dict(conn.execute("SELECT * FROM conversations WHERE id=?", (cid,)).fetchone())
 
 
+def _default_avatar(traits: list[str]) -> dict[str, Any]:
+    """A starting face derived from the first trait, deterministically.
+
+    Same idea as the voice: the character arrives with a look that matches how
+    she behaves, and the person can change any of the four parts afterwards.
+    Deterministic on the trait so a re-created character with the same
+    personality looks the same.
+    """
+    trait = (traits or ["Warm"])[0]
+    seed = zlib.crc32(f"face:{trait}".encode("utf-8"))
+    hair = content.AVATAR_HAIR[seed % len(content.AVATAR_HAIR)]["id"]
+    bg = content.AVATAR_BG[(seed // 7) % len(content.AVATAR_BG)]["id"]
+    return {**content.AVATAR_DEFAULT, "hair": hair, "bg": bg}
+
+
 def create_companion_and_conversation(conn: sqlite3.Connection, user: dict[str, Any],
                                       payload: dict[str, Any]) -> dict[str, Any]:
     return _create(conn, user, payload)
@@ -116,13 +132,18 @@ def _create(conn: sqlite3.Connection, user: dict[str, Any],
         profile = voice_engine.default_profile(traits, user.get("locale") or "en")
     except Exception:
         profile = {}
+    # So is the face: a first trait nudges the hair and background, so two
+    # characters created on the same day do not arrive looking identical. Any
+    # combination the client sends wins over the guess.
+    avatar = content.normalise_avatar(payload.get("avatar"), _default_avatar(traits))
     conn.execute(
         "INSERT INTO companions(id,user_id,name,traits,relationship_type,energy,intent,"
-        "wardrobe_item,room_id,version,created_at,voice_profile)"
-        " VALUES (?,?,?,?,?,?,?,?,?,1,?,?)",
+        "wardrobe_item,room_id,version,created_at,voice_profile,avatar)"
+        " VALUES (?,?,?,?,?,?,?,?,?,1,?,?,?)",
         (comp_id, user["id"], name, json.dumps(traits), relationship,
          int(payload.get("energy", 60)), payload.get("intent"), "linen_soft", "sunlit",
-         now_iso(), json.dumps(profile, ensure_ascii=False)),
+         now_iso(), json.dumps(profile, ensure_ascii=False),
+         json.dumps(avatar, ensure_ascii=False)),
     )
     conn.execute("UPDATE users SET onboarded=1 WHERE id=?", (user["id"],))
     comp = dict(conn.execute("SELECT * FROM companions WHERE id=?", (comp_id,)).fetchone())

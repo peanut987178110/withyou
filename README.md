@@ -109,7 +109,27 @@ UI 能被绕过。
 
 ---
 
-## 计费（v2.3）
+## 外观
+
+伴侣的脸不是一张图片，是四个 CSS 变量：发型 5 × 发色 6 × 肤色 5 × 背景 6，900 种组合，
+首屏不加载任何位图。聊天头部、衣橱舞台、通话页剪影、首页和一个空间场景读同一组 id，
+所以改一次发型五处一起变。默认值按性格标签确定性推导（`crc32("face:" + trait)`），
+同一性格每次是同一张脸，换设备也不变。
+
+两处入口：创建页直接选，以及「我的 → 她的样子」（`#/look`）。改动立即重绘、400 毫秒
+合并成一次 `PATCH`；网络失败时保留画面并说"没存上"，不回滚用户的选择——把画面弹回去
+比没存上更像 bug。
+
+**你的头像有三种状态**：名字首字母（默认）、同一套绘制规则画的一张脸（`#/me-look`）、
+或者一张照片。三态互斥，切换时清掉上一态。照片在客户端居中裁成 512×512 JPEG 再传，
+服务端按**文件魔数**判定类型（不信 `Content-Type`），上限 2 MB；字节落在
+`backend/data/avatars/`，库里只留 key，换照片时旧文件当场删除。
+
+照片的 URL 是 `GET /api/v1/avatars/<24位hex>`，**不校验 token**——`<img src>` 发不出
+`Authorization`，而这个应用没有 cookie 会话。安全性由不可猜的 key 与一年期 `immutable`
+缓存承担。这是有意的取舍，写在接口文档里。
+
+---
 
 需求见 `WithYou_计费需求_v2.3_修订版.docx`。所有数字只在一个地方定义：
 `backend/app/billing.py` 的 `DEFAULTS`；`config_overrides` 表可在**不发版**的情况下覆盖任意
@@ -188,6 +208,34 @@ Pro 800 → **500** 分钟（用满时月付毛利 52% → 70%），文字软上
 > ES module（`js/app.js` 会被 CORS 拦掉），页面会一直停在 "Opening WithYou…"。
 > 现在这种情况会直接显示这段说明，而不是无限转圈。
 
+### 公开演示：发一个谁都能点的网址
+
+双击 `start-demo.cmd`。它以**演示模式**起服务，并（若已装 `cloudflared`）开一条临时
+公网隧道；窗口里会打印一个 `https://….trycloudflare.com` 地址，发给任何人，点开就能用。
+关掉窗口，服务和隧道一起停。
+
+演示模式只做"localhost 不需要、公网必须有"的四件事：
+
+- **访客自助开户**：首页多一个「直接试用，不用注册」。点一下就得到一个真实账号——
+  有自己的伴侣、两条记忆和一段开场对话，落进 Home 就能聊，不是先让人填三个表单。
+- **不碰你自己的数据**：演示用 `backend/data/demo.db` 和 `backend/data/demo-audio/`，
+  你的 `withyou.db`、聊天记录和本机录音都不在同一个库里。
+- **会过期、有上限**：访客账号默认 12 小时（`WITHYOU_GUEST_TTL_HOURS`）后连同音频一起
+  删除，在线访客上限 400（`WITHYOU_MAX_GUESTS`），超了先删最旧的。
+- **限流**：同一地址每小时最多开 8 个访客会话；写 300/分钟、读 1200/分钟。隧道后面所有
+  请求都来自 127.0.0.1，所以脚本设了 `WITHYOU_TRUST_PROXY=1`，按真实访客地址计数；
+  没有这个变量时转发头一律不信——否则谁都能自己给自己换一个额度。
+
+AI 仍是确定性 mock，`WITHYOU_ASR_API_KEY` / `WITHYOU_TTS_API_KEY` 没配时语音条能录能放、
+但听不懂你说话，界面会明说。这些是部署限制，不是演示坏了。
+
+本地验收演示模式（不需要隧道）：
+
+```bash
+WITHYOU_DEMO=1 WITHYOU_DB=backend/data/demo.db python -m uvicorn backend.app.main:app --port 8766
+cd .. && node e2e/demo.mjs http://127.0.0.1:8766    # 10 passed
+```
+
 ### 手动
 
 先装依赖（Python 3.12；只需一次）：
@@ -230,7 +278,7 @@ APK 里带着 Python 3.12（Chaquopy），启动时在**进程内**起 uvicorn�
 
 ```bash
 cd F:/withyou/backend && python -m pytest -q
-# 147 passed
+# 177 passed
 ```
 
 `tests/test_voice.py` 覆盖 T1/T2/T3/T4 的全部规则条目（R-4.1 ~ R-4.8），
@@ -249,7 +297,7 @@ node e2e/i18n-check.mjs
 客户端能产出的每一个错误码**都有 `apiError.<CODE>` 译文。缺键不会崩（`t()` 退化成
 英文），所以它只会悄悄退回英文——正因如此才要断言。
 
-当前结果：**I18N OK — 10 locales, 776 keys, 31 error codes**。
+当前结果：**I18N OK — 10 locales, 815 keys, 33 error codes**。
 
 另有一个不属于测试套件的检查：
 
@@ -271,7 +319,7 @@ node e2e/run.mjs            # 默认 http://127.0.0.1:8765，可传 baseUrl
 凡是没有引起跳转 / 请求 / DOM 变化 / toast 的，记为 dead control；
 控制台报错、失败请求也一并计入失败。
 
-当前结果：**119 passed, 0 failed, 0 deadControls, 0 consoleErrors**，
+当前结果：**128 passed, 0 failed, 0 deadControls, 0 consoleErrors**，
 0 失败请求、0 冲突（`/shop` 余额不足会返回 409，所以断言只买得起的那件）。
 
 ### 4. 模拟器端到端（真实触摸 + 真实 IME）
@@ -293,7 +341,7 @@ cd F:/withyou && node e2e/device.mjs
 「失焦收键盘 → 等视口高度连续三帧不变 → scrollIntoView → 采样命中测试」，
 任何一步算出的点若被别的元素挡住，直接报错而不是假绿。
 
-当前结果：**128 passed, 0 failed, 0 consoleErrors, 44 张截图**，
+当前结果：**139 passed, 0 failed, 0 consoleErrors, 46 张截图**，
 报告写在 `e2e/device-report.json`。
 
 这一层里有几条断言专门盯着真实缺陷，不许假绿：
