@@ -32,6 +32,9 @@ def _prepare_env(files_dir: str) -> None:
     os.environ.setdefault("WITHYOU_DB", os.path.join(data_dir, "withyou.db"))
     # 离线演示：确定性 mock AI，不调用任何外部模型。
     os.environ.setdefault("WITHYOU_AI_MODE", "mock")
+    # APK 里没有可用的模型 Key，显式关掉生成通道：联网判断留在服务端，
+    # 不靠"恰好没有 key"这种偶然。要接真实模型，改装机版而不是这个壳。
+    os.environ.setdefault("WITHYOU_LLM", "off")
     # 演示账号（Alex / Sam / Riley，密码 demo1234）—— 文档 06 的验收用例依赖它们。
     os.environ.setdefault("WITHYOU_SEED", "1")
 

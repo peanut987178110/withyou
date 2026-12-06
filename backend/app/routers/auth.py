@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 
-from .. import billing, content, demo, image_store, locales, services
+from .. import billing, content, demo, image_store, locales, reply_engine, services
 from ..core import (
     API_PREFIX, ApiError, connect, create_session, daily_reply_limit, day_bucket,
     ensure_memory_settings, hash_password, is_plus, new_id, now_iso, public_user,
@@ -356,6 +356,10 @@ async def meta(request: Request):
         # for how long, so the landing page can say it rather than surprise
         # someone when their guest session disappears.
         "demo": demo.describe(),
+        # Which reply channel this deployment is actually running. The client
+        # shows it in About and uses it to decide whether it may promise a
+        # companion that composes its own answers; a key is never included.
+        "ai": reply_engine.describe(),
         # One real line per supported language, in that language, so the
         # language picker can preview what the companion actually sounds like
         # rather than only naming the locale. Drawn from the same pack the

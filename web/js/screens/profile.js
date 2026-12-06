@@ -173,10 +173,18 @@ route('profile', async () => {
       b.addEventListener('click', () => {
         const which = b.getAttribute('data-info');
         if (which === 'about') {
+          // Say which engine is actually answering. The alternative — a
+          // generic blurb — is how a demo ends up quietly running written
+          // lines while everyone believes a model is talking.
+          const ai = (state.meta && state.meta.ai) || {};
+          const engine = ai.engine === 'cloud' && ai.model
+            ? t('profile.engineLive', { model: ai.model })
+            : t('profile.engineMock');
           openSheet({
             title: t('profile.about'),
             body: `<p class="sub">${t('profile.aboutBody1')}</p>
-              <p class="sub">${t('profile.aboutBody2')}</p>`,
+              <p class="sub">${t('profile.aboutBody2')}</p>
+              <p class="sub">${t('profile.engineLabel')}: ${engine}</p>`,
             actions: [{ label: t('common.close'), kind: 'accent' }],
           });
         } else {
