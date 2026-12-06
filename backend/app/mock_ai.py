@@ -146,6 +146,111 @@ def _pick(options: list[str], key: str, salt: str = "") -> str:
     return options[idx]
 
 
+def _recent_replies(history: list[dict[str, Any]] | None, limit: int = 3) -> list[str]:
+    """The companion's own last few lines, newest first."""
+    out: list[str] = []
+    for msg in reversed(history or []):
+        if (msg.get("role") or "") != "assistant":
+            continue
+        content = (msg.get("content") or "").strip()
+        if content:
+            out.append(content)
+            if len(out) >= limit:
+                break
+    return out
+
+
+def _avoid(options: list[str], key: str, salt: str, recent: list[str]) -> str:
+    """Pick from `options`, skipping anything said in the last few turns.
+
+    `_pick` alone is deterministic per message, so two different messages can
+    land on the same sentence — and the user sees a companion with one line.
+    Walking the list from that starting point keeps it deterministic while
+    making a repeat impossible until the options are exhausted.
+    """
+    if not options:
+        return ""
+    start = int(hashlib.sha256((key + salt).encode("utf-8")).hexdigest(), 16) % len(options)
+    for i in range(len(options)):
+        cand = options[(start + i) % len(options)]
+        if not any(cand in r for r in recent):
+            return cand
+    return options[start]
+
+
+# A name is stated, not inferred: only these phrasings count, so "I'm tired"
+# never becomes a name. Chinese is limited to 1–4 characters and screened
+# against pronouns, because "我叫你等一下" is a sentence, not an introduction.
+_NAME_PATTERNS = [
+    r"\b(?:my name is|my name's|call me)\s+([A-Za-z][\w'\-]{0,19})",
+    r"我叫\s*([A-Za-z][\w\-]{1,19}|[一-鿿]{1,4})",
+    r"我的名字(?:是|叫)\s*([A-Za-z][\w\-]{1,19}|[一-鿿]{1,4})",
+    r"叫我\s*([A-Za-z][\w\-]{1,19}|[一-鿿]{1,4})",
+    r"\bme llamo\s+([^\s,.!?;]{1,20})",
+    r"\bje m'appelle\s+([^\s,.!?;]{1,20})",
+    r"\bich hei(?:ß|ss)e\s+([^\s,.!?;]{1,20})",
+    r"\bmeu nome (?:é|e)\s+([^\s,.!?;]{1,20})",
+    r"\bاسمي\s+([^\s،.!؟]{1,20})",
+    r"私の名前は\s*([^\s、。！？]{1,20})",
+    r"제 이름은\s*([^\s,.!?]{1,20})",
+]
+_NAME_STOP = {
+    "你", "您", "他", "她", "它", "我", "我们", "你們", "你们", "大家",
+    "back", "later", "when", "if", "now", "tomorrow", "again", "please",
+}
+
+
+def name_from(text: str) -> str:
+    """The name the user just stated, or ""."""
+    for pattern in _NAME_PATTERNS:
+        m = re.search(pattern, text or "", re.IGNORECASE)
+        if not m:
+            continue
+        value = (m.group(1) or "").strip(" .,'\"。！？!?，,")
+        if not value or value.lower() in _NAME_STOP:
+            continue
+        if value[0] in ("你", "您", "他", "她", "它"):
+            continue
+        return value
+    return ""
+
+
+def _user_name(history: list[dict[str, Any]] | None, text: str) -> str:
+    """The most recent name the user gave, current message first."""
+    found = name_from(text)
+    if found:
+        return found
+    for msg in reversed(history or []):
+        if (msg.get("role") or "") == "user":
+            found = name_from(msg.get("content") or "")
+            if found:
+                return found
+    return ""
+
+
+_Q_END = ("?", "？", "؟")
+_Q_TAIL = ("吗", "呢", "嘛", "嗎")
+
+
+def _is_question(text: str) -> bool:
+    """Is this addressed to her as a question?
+
+    The distinction matters: an unrecognised *question* needs an honest "I
+    don't know", while an unrecognised *statement* needs a follow-up. Giving a
+    statement a reflective question back is what reads as not listening.
+    """
+    low = (text or "").strip().lower()
+    if not low:
+        return False
+    if low.endswith(_Q_END):
+        return True
+    if any(low.endswith(t) for t in _Q_TAIL):
+        return True
+    return bool(re.match(
+        r"^(?:what|why|how|who|when|where|which|do you|did you|are you|can you|"
+        r"could you|would you|will you|is it|does it)\b", low))
+
+
 def _fmt_memory(mem: str) -> str:
     # Strip the sentence-final mark in any of the supported scripts ("." / "。" / "．");
     # only lower-case the first letter when it is Latin — 你 must not be touched.
@@ -206,8 +311,11 @@ def compose_reply(
     kw = pk["keywords"]
     low = user_text.lower().strip()
     key = user_text.strip() or "empty"
-    warm = "softly" if "Gentle" in traits or "Calm" in traits else "warmly"
     rel = relationship_type or "friend"
+    recent = _recent_replies(history)
+
+    def say(options: list[str], salt: str) -> str:
+        return _avoid(options, key, salt, recent)
 
     # Direct question about memory -------------------------------------
     if _any(kw["memory_q"], low) or re.search(r"\b(what do you (remember|know)|do you remember|my memory)\b", low):
@@ -230,32 +338,75 @@ def compose_reply(
             "memory_proposals": [],
         }
 
+    # The user introduces themselves ------------------------------------
+    # Before anything else: "I'm peanut" is not a topic, it is a name, and the
+    # next sentence ("what's yours?") is usually attached to it.
+    given = name_from(user_text)
+    if given:
+        parts = [say(pk["name_ack"], "na").format(name=given)]
+        if _any(pk["lang_q"], low) or _any(pk["self_q"], low):
+            parts.append(say(pk["who"], "who").format(companion=name))
+        else:
+            parts.append(say(pk["follows"], "nf"))
+        return {"reply_text": " ".join(parts), "interaction_mode": "neutral",
+                "memory_proposals": []}
+
+    # Questions about her, in this order: language, identity, state ------
+    # These used to match nothing and fall into the reflective default, which
+    # answers a question with another question — the loudest way to sound deaf.
+    if _any(pk["lang_q"], low):
+        return {"reply_text": say(pk["lang"], "lang"), "interaction_mode": "neutral",
+                "memory_proposals": []}
+    if _any(pk["self_q"], low):
+        return {"reply_text": say(pk["who"], "who").format(companion=name),
+                "interaction_mode": "neutral", "memory_proposals": []}
+    if _any(pk["doing_q"], low) and len(low) < 40:
+        return {"reply_text": say(pk["doing"], "doing"), "interaction_mode": "neutral",
+                "memory_proposals": []}
+    if _any(pk["weather_q"], low):
+        return {"reply_text": say(pk["weather_ack"], "wx"), "interaction_mode": "listen",
+                "memory_proposals": []}
+    if _any(pk["miss_q"], low):
+        return {"reply_text": say(pk["miss"], "miss"), "interaction_mode": "listen",
+                "memory_proposals": []}
+    if _any(pk["like_q"], low):
+        return {"reply_text": say(pk["like"], "like"), "interaction_mode": "neutral",
+                "memory_proposals": []}
+    if _any(pk["how_q"], low) and len(low) < 30:
+        return {"reply_text": say(pk["how"], "how"), "interaction_mode": "neutral",
+                "memory_proposals": []}
+    # "I started guitar last week" is news, not a mood — it needs a follow-up
+    # about the thing itself, which the emotional branches would bury.
+    if _any(pk["news_q"], low) and not _any(kw["sad"], low):
+        return {"reply_text": say(pk["news"], "news"), "interaction_mode": "listen",
+                "memory_proposals": []}
+
     greeting = re.match(r"^(hi|hey|hello|good morning|good evening|morning|yo)\b", low) \
         or _any(kw["greeting"], low) and len(low) < 24
     if greeting and len(low) < 40:
-        follow = _pick(pk["follows"], key, "g")
-        return {"reply_text": _pick(pk["openers"], key, "o") + " " + follow,
+        follow = say(pk["follows"], "g")
+        return {"reply_text": say(pk["openers"], "o") + " " + follow,
                 "interaction_mode": "neutral", "memory_proposals": []}
 
     # Emotional support -------------------------------------------------
     if _any(kw["sad"], low):
-        ack = _pick(pk["ack_sad"], key, "a")
-        mid = _pick(pk["mid_sad"], key, "m")
+        ack = say(pk["ack_sad"], "a")
+        mid = say(pk["mid_sad"], "m")
         closers = list(pk["close_sad"])
         if rel == "mentor":
             closers.append(pk["mentor"])
-        return {"reply_text": f"{ack} {mid} {_pick(closers, key, 'c')}",
+        return {"reply_text": f"{ack} {mid} {say(closers, 'c')}",
                 "interaction_mode": "listen", "memory_proposals": []}
 
     # Positive ----------------------------------------------------------
     if _any(kw["happy"], low):
-        ack = _pick(pk["ack_happy"], key, "pa")
-        q = _pick(pk["q_happy"], key, "pq")
+        ack = say(pk["ack_happy"], "pa")
+        q = say(pk["q_happy"], "pq")
         return {"reply_text": f"{ack} {q}", "interaction_mode": "listen", "memory_proposals": []}
 
     # Work / goals ------------------------------------------------------
     if _any(kw["work"], low):
-        ack = _pick(pk["ack_work"], key, "wa")
+        ack = say(pk["ack_work"], "wa")
         q = pk["q_work"] if rel in ("friend", "mentor") else pk["q_work_else"]
         if "interview" in low:
             q = pk["q_interview"]
@@ -263,8 +414,8 @@ def compose_reply(
 
     # Relationships -----------------------------------------------------
     if _any(kw["rel"], low) and _any(kw["rel_trigger"], low):
-        ack = _pick(pk["ack_rel"], key, "ra")
-        q = _pick(pk["q_rel"], key, "rq")
+        ack = say(pk["ack_rel"], "ra")
+        q = say(pk["q_rel"], "rq")
         return {"reply_text": f"{ack} {q}", "interaction_mode": "listen", "memory_proposals": []}
 
     # Sleep -------------------------------------------------------------
@@ -275,14 +426,41 @@ def compose_reply(
     if _any(kw["creative"], low):
         return {"reply_text": pk["creative"], "interaction_mode": "play", "memory_proposals": []}
 
+    # A question we do not understand -----------------------------------
+    # Say so. A reflective question back is worse than admitting the limit: the
+    # user asked something and got no answer, twice.
+    if _is_question(low):
+        return {"reply_text": say(pk["unknown_q"], "uq"), "interaction_mode": "listen",
+                "memory_proposals": []}
+
     # Default reflective ------------------------------------------------
     memory_hit = _relevant_memories(user_text, memories) if retrieval_enabled else []
     prefix = ""
     if memory_hit and len(low) > 12:
         prefix = pk["mem_prefix"].format(x=_fmt_memory(memory_hit[0]["text"]))
-    ack = _pick(pk["ack_default"], key, "da")
-    q = _pick(pk["q_default"], key, "dq")
-    return {"reply_text": f"{prefix}{ack} {q}", "interaction_mode": "listen", "memory_proposals": []}
+    ack = say(pk["ack_default"], "da")
+    q = say(pk["q_default"], "dq")
+    # Address them by name once they have given it — but only if it is not
+    # already in the last few of her lines. Said every turn it reads like a
+    # form letter; decided by a coin flip it is untestable and uneven.
+    who = _user_name(history, user_text)
+    if who and not any(who in r for r in recent):
+        q = _vocative(who, q, locale)
+    return {"reply_text": f"{prefix}{ack} {q}", "interaction_mode": "listen",
+            "memory_proposals": []}
+
+
+def _vocative(who: str, sentence: str, locale: str | None) -> str:
+    """Put a name in front of a sentence without mangling it.
+
+    English needs the following word lower-cased ("Alex, what part…"), except
+    when that word is "I" — "Alex, I'm here" must not become "Alex, i'm here".
+    """
+    if locales.normalise(locale) in ("zh", "zh-TW", "ja", "ko", "ar"):
+        return f"{who}，{sentence}"
+    if sentence[:2] in ("I ", "I'", "I’"):
+        return f"{who}, {sentence}"
+    return f"{who}, {sentence[:1].lower()}{sentence[1:]}"
 
 
 # --------------------------------------------------------------- memory extraction

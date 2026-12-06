@@ -328,7 +328,7 @@ route('create', () => {
       ${topbar({ back: 'age', eyebrow: t('create.eyebrow'), title: t('create.title') })}
       <p class="sub">${t('create.sub')}</p>
 
-      <div class="portrait-stage" id="portrait-stage">
+      <div class="portrait-stage" id="portrait-stage" style="${avatarStyle(createAvatar)}">
         ${companionPortrait(createAvatar, { spark: true })}
       </div>
       <div class="look-list compact" id="create-look">${lookGroups(createAvatar)}</div>
@@ -396,6 +396,9 @@ route('create', () => {
           portrait.className = `portrait ${hairClass(createAvatar)}`;
           portrait.setAttribute('style', avatarStyle(createAvatar));
         }
+        // The stage carries the background swatch; the portrait only carries
+        // hair and skin, so updating it alone made 背景 look broken.
+        if (stage) stage.setAttribute('style', avatarStyle(createAvatar));
       });
     });
 

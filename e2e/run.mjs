@@ -275,6 +275,30 @@ async function createCompanion(page, name = 'Mia') {
   if (intents.length) await intents[1].click();
   const traits = await page.$$('[data-trait]');
   for (const t of traits.slice(0, 3)) await t.click();
+
+  // The background row has to repaint the big stage, not just the 30px
+  // thumbnails inside the picker. It used to be a gradient hard-coded on
+  // `.portrait-stage`, so choosing a background looked like a dead control.
+  const stageBefore = await page.evaluate(() => {
+    const s = document.querySelector('#portrait-stage');
+    return s ? getComputedStyle(s).backgroundImage : '';
+  });
+  await page.click('#create-look [data-pick="bg"][data-value="mint"]');
+  await settle(page, 250);
+  const stageAfter = await page.evaluate(() => {
+    const s = document.querySelector('#portrait-stage');
+    return s ? getComputedStyle(s).backgroundImage : '';
+  });
+  log(!!stageBefore && stageAfter !== stageBefore,
+    'choosing a background repaints the create-screen stage',
+    { before: stageBefore.slice(0, 46), after: stageAfter.slice(0, 46) });
+
+  const chosenBg = await page.evaluate(() => {
+    const el = document.querySelector('#create-look [data-pick="bg"][data-value="mint"]');
+    return el ? el.classList.contains('on') : false;
+  });
+  log(chosenBg, 'the chosen background swatch is marked selected', { chosenBg });
+
   await shot(page, '04-create');
   await page.click('#create-continue');
   await page.waitForFunction(() => location.hash.includes('chat'), { timeout: 12000 });
