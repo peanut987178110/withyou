@@ -18,6 +18,11 @@ os.environ["WITHYOU_DB"] = str(Path(TMP) / "test.db")
 os.environ["WITHYOU_TEST"] = "1"
 os.environ["WITHYOU_SEED"] = "0"
 os.environ["WITHYOU_AI_MODE"] = "mock"
+# Hermetic by construction: the generative channel is off for tests, so a key
+# that happens to be in the developer's shell can never turn a test into a
+# billed network call, and every assertion about wording stays deterministic.
+# `tests/test_llm.py` exercises the generative path with a fake transport.
+os.environ["WITHYOU_LLM"] = "off"
 
 from fastapi.testclient import TestClient  # noqa: E402
 

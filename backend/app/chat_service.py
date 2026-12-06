@@ -9,7 +9,7 @@ import time
 import zlib
 from typing import Any, AsyncIterator
 
-from . import billing, content, locales, mock_ai, services
+from . import billing, content, locales, mock_ai, reply_engine, services
 from .core import (
     API_PREFIX, ApiError, connect, ensure_memory_settings, ensure_usage,
     new_id, now_iso,
@@ -361,7 +361,10 @@ def run_generation(message_id: str, user: dict[str, Any], companion: sqlite3.Row
         with connect() as conn:
             conn.execute("UPDATE messages SET status='generating' WHERE id=?", (message_id,))
         time.sleep(0.35)
-        result = mock_ai.compose_reply(
+        # The reply engine picks the channel: a real model when one is
+        # configured, the deterministic engine otherwise. Either way this loop
+        # sees deltas, so the SSE contract downstream is unchanged.
+        deltas, info = reply_engine.generate(
             user_text=text,
             name=companion["name"],
             traits=json.loads(companion["traits"] or "[]"),
@@ -372,10 +375,14 @@ def run_generation(message_id: str, user: dict[str, Any], companion: sqlite3.Row
             history=history,
             region=user.get("region"),
             locale=user.get("locale"),
+            light=light,
         )
-        reply = result["reply_text"]
+        reply = ""
         accumulated = ""
-        for chunk in mock_ai.chunk_text(reply):
+        for chunk in deltas:
+            if not chunk:
+                continue
+            reply += chunk
             with connect() as conn:
                 row = conn.execute("SELECT status FROM messages WHERE id=?", (message_id,)).fetchone()
                 if not row or row["status"] == "canceled":
@@ -390,7 +397,13 @@ def run_generation(message_id: str, user: dict[str, Any], companion: sqlite3.Row
                     })
                     return
                 append_event(conn, message_id, "message.delta", {"delta": chunk})
-            time.sleep(0.045)
+            if info.get("engine") == "mock":
+                # The mock chunks are computed instantly; pacing them keeps the
+                # typing indicator from flashing past on a short reply.
+                time.sleep(0.045)
+
+        if not reply.strip():
+            raise RuntimeError("model produced no text")
 
         with connect() as conn:
             row = conn.execute("SELECT status FROM messages WHERE id=?", (message_id,)).fetchone()
@@ -400,7 +413,11 @@ def run_generation(message_id: str, user: dict[str, Any], companion: sqlite3.Row
                          (reply, message_id))
             saved: list[dict[str, Any]] = []
             proposals: list[dict[str, Any]] = []
-            if extraction_enabled and not result.get("memory_proposals"):
+            if extraction_enabled:
+                # Memory extraction stays on the deterministic rules: it is a
+                # structured decision about the *user's* words, and a small
+                # keyword pass is both cheaper and easier to audit than a model
+                # call. `result` is kept for the mock path's own proposals.
                 candidates = mock_ai.extract_memories(text, memories, [], user.get("locale"))
                 produced = services.create_candidates(
                     conn, user, companion["id"], message_id, candidates[:3])
@@ -415,7 +432,8 @@ def run_generation(message_id: str, user: dict[str, Any], companion: sqlite3.Row
                 append_event(conn, message_id, "memory.proposed", proposal)
             append_event(conn, message_id, "message.completed", {
                 "content": reply,
-                "interaction_mode": result.get("interaction_mode", "listen"),
+                "interaction_mode": reply_engine.interaction_mode(reply),
+                "engine": info.get("engine") or "mock",
             })
             usage = ensure_usage(conn, user)
             if charge:

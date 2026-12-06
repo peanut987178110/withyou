@@ -40,7 +40,8 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import audio_store, billing, content, locales, mock_ai, voice_engine
+from . import (audio_store, billing, content, locales, mock_ai, reply_engine,
+               voice_engine)
 from .core import (
     ApiError, connect, new_id, utcnow,
 )
@@ -899,13 +900,13 @@ def say(conn: sqlite3.Connection, user: dict[str, Any], session_id: str,
         companion = _companion(conn, user)
         ctx = _call_context(conn, user, companion)
         try:
-            result = mock_ai.compose_reply(
+            result = reply_engine.compose(
                 user_text=text, name=companion["name"],
                 traits=json.loads(companion["traits"] or "[]"),
                 relationship_type=companion["relationship_type"],
                 level=ctx["level"], memories=ctx["memories"],
                 retrieval_enabled=True, history=ctx["history"],
-                region=user.get("region"), locale=user.get("locale"),
+                region=user.get("region"), locale=user.get("locale"), mode="call",
             )
         except Exception:  # model or provider failure
             # The user's words are kept, the turn is marked failed and its

@@ -249,7 +249,12 @@ def create_app() -> FastAPI:
 
     @app.get("/healthz")
     async def healthz():
-        return {"ok": True, "service": "withyou", "version": "2.1", "ai_mode": "mock"}
+        # `ai_mode` is what the frontend reads to decide whether to promise a
+        # generative companion; `engine` names the model when there is one.
+        from . import reply_engine
+        info = reply_engine.describe()
+        return {"ok": True, "service": "withyou", "version": "2.6",
+                "ai_mode": info["engine"], "model": info["model"]}
 
     for module in (auth, chat, memory, economy, privacy, voice):
         app.include_router(module.router, prefix=API_PREFIX)

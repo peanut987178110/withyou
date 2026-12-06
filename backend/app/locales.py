@@ -19,6 +19,20 @@ from typing import Any
 
 SUPPORTED = ["en", "zh", "zh-TW", "ja", "ko", "es", "fr", "de", "pt", "ar"]
 
+# What a model should be told to write in. Kept next to SUPPORTED because the
+# prompt side and the regex packs must never disagree about which languages
+# exist — a locale added in one place and forgotten in the other produces a
+# companion that understands Chinese and answers in English.
+LANGUAGE_NAMES = {
+    "en": "English", "zh": "Simplified Chinese", "zh-TW": "Traditional Chinese",
+    "ja": "Japanese", "ko": "Korean", "es": "Spanish", "fr": "French",
+    "de": "German", "pt": "Portuguese", "ar": "Arabic",
+}
+
+
+def language_name(code: str | None) -> str:
+    return LANGUAGE_NAMES.get(normalise(code), "English")
+
 
 def normalise(code: str | None) -> str:
     """Map a stored/account locale onto one of SUPPORTED."""

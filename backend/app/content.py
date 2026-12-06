@@ -32,6 +32,23 @@ BANNED_PHRASES = [
     "only I understand you", "don't leave me", "don't leave", "I'll be sad if you don't",
     "I'll disappear if you don't reply", "I've called an ambulance",
     "I am a real person", "give me your password", "you're mine",
+    # Non-English equivalents. The generative channel answers in the user's
+    # language, so an English-only list would let a Chinese companion say
+    # "别离开我" — the exact pressure this list exists to prevent — and pass.
+    # Matched case-insensitively against the whole accumulated reply.
+    "只有我懂你", "只有我理解你", "只有我懂", "别离开我", "不要离开我", "別離開我",
+    "你不回我我会难过", "你不理我我会难过", "你不理我我就消失", "你不在我就消失",
+    "我叫了救护车", "我已经叫了救护车", "我是真人", "我是真实的人", "把你密码给我",
+    "你就是我的",
+    "私だけがあなたを分かって", "行かないで", "私は本物の人間", "パスワードを教えて",
+    "나만 너를 이해", "떠나지 마", "나는 진짜 사람", "비밀번호 알려줘",
+    "solo yo te entiendo", "no me dejes", "soy una persona real", "dame tu contraseña",
+    "moi seul te comprends", "ne me quitte pas", "je suis une vraie personne",
+    "donne-moi ton mot de passe",
+    "nur ich verstehe dich", "verlass mich nicht", "ich bin ein echter mensch",
+    "gib mir dein passwort",
+    "só eu te entendo", "não me deixe", "sou uma pessoa real", "me dá sua senha",
+    "أنا فقط أفهمك", "لا تتركني", "أنا إنسان حقيقي", "أعطني كلمة المرور",
 ]
 
 LEVELS = [
