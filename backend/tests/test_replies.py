@@ -169,3 +169,64 @@ def test_seed_content_is_localised_without_duplicates():
 def test_memory_question_still_reports_what_she_knows():
     text = reply("你记得我什么？")
     assert "2" in text and "爵士" in text, text
+
+
+# ------------------------------------------------------------- what she isn't
+
+def test_being_asked_if_she_gets_tired_is_answered_as_herself():
+    """累 is in the sadness list, so this used to be read as the user's fatigue."""
+    text = reply("你会累吗")
+    pack = locales.pack("zh")
+    assert any(line in text for line in pack["capability"]), text
+    assert not any(line in text for line in pack["ack_sad"]), text
+
+
+def test_being_asked_if_she_dreams_is_not_answered_as_insomnia():
+    text = reply("你会做梦吗")
+    assert any(line in text for line in locales.pack("zh")["capability"]), text
+
+
+def test_being_asked_about_a_partner_is_not_answered_with_tiredness():
+    """A separate branch: her body is not the question."""
+    text = reply("你有男朋友吗")
+    pack = locales.pack("zh")
+    assert any(line in text for line in pack["rel_probe"]), text
+    assert not any(line in text for line in pack["capability"]), text
+
+
+def test_asking_for_a_task_says_it_cannot_be_done():
+    """Previously "提醒我明天开会" matched the work branch and became a topic."""
+    for message in ("帮我定个闹钟", "提醒我明天开会", "推荐一部电影"):
+        text = reply(message)
+        assert any(line in text for line in locales.pack("zh")["task_refuse"]), (message, text)
+
+
+def test_good_news_is_not_met_with_sympathy():
+    """"我升职了" used to land in the work branch's "that's a lot to carry" tone."""
+    text = reply("我升职了")
+    pack = locales.pack("zh")
+    assert any(line in text for line in pack["win"]), text
+    assert not any(line in text for line in pack["ack_work"]), text
+
+
+def test_affection_is_taken_seriously():
+    """Reflecting "I like you" back as "thanks for explaining" is the coldest reply."""
+    text = reply("我喜欢你")
+    assert any(line in text for line in locales.pack("zh")["affection"]), text
+
+
+def test_a_factual_question_does_not_get_a_reflective_question_back():
+    """Chinese asks without a question mark: 「法国的首都是哪里」."""
+    for message in ("法国的首都是哪里", "今天几号", "2 加 2 等于几？"):
+        text = reply(message)
+        pack = locales.pack("zh")
+        assert any(line in text for line in pack["unknown_q"]), (message, text)
+        assert not any(line in text for line in pack["q_default"]), (message, text)
+
+
+def test_task_and_status_tables_exist_in_every_locale():
+    for code in locales.SUPPORTED:
+        pack = locales.pack(code)
+        for key in ("task_q", "task_refuse", "affection_q", "affection",
+                    "win_q", "win", "rel_probe_q", "rel_probe", "capability"):
+            assert pack.get(key), f"{code} missing {key}"

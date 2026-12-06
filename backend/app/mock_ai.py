@@ -230,6 +230,13 @@ def _user_name(history: list[dict[str, Any]] | None, text: str) -> str:
 
 _Q_END = ("?", "？", "؟")
 _Q_TAIL = ("吗", "呢", "嘛", "嗎")
+# Chinese asks without a question mark far more often than English does:
+# 「法国的首都是哪里」「现在几点」. Without these, an unknown question fell through
+# to the reflective default and got a question back — the exact failure this
+# module exists to stop.
+_Q_CJK = ("哪里", "哪儿", "什麼", "什么", "多少", "几点", "几号", "几个", "怎么", "怎麼",
+          "为什么", "為什麼", "如何", "是不是", "能不能", "会不会", "可不可以", "哪",
+          "뭐", "왜", "어떻게", "어디")
 
 
 def _is_question(text: str) -> bool:
@@ -245,6 +252,8 @@ def _is_question(text: str) -> bool:
     if low.endswith(_Q_END):
         return True
     if any(low.endswith(t) for t in _Q_TAIL):
+        return True
+    if any(w in low for w in _Q_CJK):
         return True
     return bool(re.match(
         r"^(?:what|why|how|who|when|where|which|do you|did you|are you|can you|"
@@ -360,6 +369,18 @@ def compose_reply(
     if _any(pk["self_q"], low):
         return {"reply_text": say(pk["who"], "who").format(companion=name),
                 "interaction_mode": "neutral", "memory_proposals": []}
+    # "Can you get tired?" / "Do you dream?" — about what she is, not about the
+    # user. These used to be swallowed by the sadness and sleep branches,
+    # because 累 and 梦 appear in both. Answered as herself, plainly.
+    if _any(pk["self_probe_q"], low):
+        return {"reply_text": say(pk["capability"], "cap"), "interaction_mode": "neutral",
+                "memory_proposals": []}
+    # "Do you have a boyfriend?" is not the same question as "do you sleep" and
+    # must not get the same line: one is about her body, the other about her
+    # place in your life.
+    if _any(pk["rel_probe_q"], low):
+        return {"reply_text": say(pk["rel_probe"], "relp"), "interaction_mode": "neutral",
+                "memory_proposals": []}
     if _any(pk["doing_q"], low) and len(low) < 40:
         return {"reply_text": say(pk["doing"], "doing"), "interaction_mode": "neutral",
                 "memory_proposals": []}
@@ -368,6 +389,11 @@ def compose_reply(
                 "memory_proposals": []}
     if _any(pk["miss_q"], low):
         return {"reply_text": say(pk["miss"], "miss"), "interaction_mode": "listen",
+                "memory_proposals": []}
+    # "I like you" is not a topic to reflect — reflecting it ("thanks for
+    # explaining that") is the coldest possible answer to it.
+    if _any(pk["affection_q"], low):
+        return {"reply_text": say(pk["affection"], "aff"), "interaction_mode": "listen",
                 "memory_proposals": []}
     if _any(pk["like_q"], low):
         return {"reply_text": say(pk["like"], "like"), "interaction_mode": "neutral",
@@ -387,6 +413,22 @@ def compose_reply(
         follow = say(pk["follows"], "g")
         return {"reply_text": say(pk["openers"], "o") + " " + follow,
                 "interaction_mode": "neutral", "memory_proposals": []}
+
+    # A request for something outside the chat ---------------------------
+    # "Remind me at six" used to be read as the user talking about their work
+    # ("开会" is a work keyword) and answered with a reflective question about
+    # it. This has to sit *before* the mood and work branches, or the request
+    # gets treated as a topic. Saying "I can't" is the only honest reply.
+    if _any(pk["task_q"], low):
+        return {"reply_text": say(pk["task_refuse"], "task"), "interaction_mode": "advise",
+                "memory_proposals": []}
+
+    # Good news before moods -------------------------------------------
+    # "I got promoted" contains a work word, so it landed in the work branch
+    # and was met with sympathy — the wrong tone for a win. Checked first.
+    if _any(pk["win_q"], low):
+        return {"reply_text": say(pk["win"], "win"), "interaction_mode": "listen",
+                "memory_proposals": []}
 
     # Emotional support -------------------------------------------------
     if _any(kw["sad"], low):

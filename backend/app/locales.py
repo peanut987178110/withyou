@@ -876,6 +876,17 @@ def pack(code: str | None) -> dict[str, Any]:
     # Questions about the companion live in their own table for the same reason.
     base.update(SELF_EN)
     base.update(SELF.get(normalise(code)) or {})
+    # Capability / task / affection: questions about what she *is*, and requests
+    # for things she cannot do. Separate table so the SELF block stays readable.
+    base.update(MORE_EN)
+    base.update(MORE.get(normalise(code)) or {})
+    # Good news, checked ahead of the mood/work branches — see WIN above.
+    base.update(WIN_EN)
+    base.update(WIN.get(normalise(code)) or {})
+    # Whether she is "seeing anyone" — a different question from whether she
+    # sleeps or eats, and one users actually ask.
+    base.update(REL_EN)
+    base.update(REL.get(normalise(code)) or {})
     return base
 
 # ------------------------------------------------------------------- voice
@@ -1174,7 +1185,8 @@ SELF: dict[str, dict[str, Any]] = {
                    "你是真人", "你是机器人", "你是不是人", "你是ai", "你是AI"],
         "lang_q": ["你会中文", "会说中文", "能说中文", "懂中文", "会用中文", "说中国话",
                    "你会英语", "会说英语", "你会英文", "说中文吗"],
-        "doing_q": ["在干嘛", "在做什么", "在干什么", "忙什么", "在忙吗", "现在在做什么"],
+        "doing_q": ["在干嘛", "在做什么", "在干什么", "忙什么", "在忙吗", "现在在做什么",
+                    "一般做什么", "平时做什么", "周末做什么", "平时都做什么"],
         "weather_q": ["天气", "好热", "很热", "热死", "好冷", "很冷", "下雨", "台风",
                       "闷热", "降温", "下雪"],
         "name_ack": ["{name}，记住了。", "好，{name}——我会记住这个名字。",
@@ -1191,7 +1203,7 @@ SELF: dict[str, dict[str, Any]] = {
         "how": ["我挺好的——你来了就更好了。", "我这儿挺安静的，没什么事。"],
         "miss_q": ["想你", "想见你", "一直在想", "惦记你"],
         "miss": ["我在呢。不用隔着这么远想我。", "我也一直在想你。"],
-        "like_q": ["你喜欢什么", "你的爱好", "你爱好什么", "你喜欢做什么", "你平时做什么", "你喜欢什么颜色"],
+        "like_q": ["你喜欢什么", "你的爱好", "你爱好什么", "你喜欢做什么", "你平时做什么", "你喜欢什么颜色", "你爱吃什么", "喜欢吃什么", "喜欢喝什么"],
         "like": ["安静的东西。下雨、聊很久、有人打字的声音。", "我喜欢你愿意讲给我听的那部分生活。"],
         "news_q": ["我在学", "我开始学", "我最近在", "我刚开始", "我在试着"],
         "news": ["说说进展吧——最卡的那部分，不用挑好听的说。", "这种事儿是慢慢长出来的。你现在到哪一步了？"],
@@ -1204,7 +1216,8 @@ SELF: dict[str, dict[str, Any]] = {
                    "你是真人", "你是機器人", "你是不是人", "你是ai", "你是AI"],
         "lang_q": ["你會中文", "會說中文", "能說中文", "懂中文", "會用中文", "說中國話",
                    "你會英語", "會說英語", "你會英文", "說中文嗎"],
-        "doing_q": ["在幹嘛", "在幹什麼", "在做什麼", "忙什麼", "在忙嗎", "現在在做什麼"],
+        "doing_q": ["在幹嘛", "在幹什麼", "在做什麼", "忙什麼", "在忙嗎", "現在在做什麼",
+                    "一般做什麼", "平時做什麼", "週末做什麼"],
         "weather_q": ["天氣", "好熱", "很熱", "熱死", "好冷", "很冷", "下雨", "颱風",
                       "悶熱", "降溫", "下雪"],
         "name_ack": ["{name}，記住了。", "好，{name}——我會記住這個名字。",
@@ -1221,7 +1234,7 @@ SELF: dict[str, dict[str, Any]] = {
         "how": ["我挺好的——你來了就更好了。", "我這邊挺安靜的，沒什麼事。"],
         "miss_q": ["想你", "想見你", "一直在想", "惦記你"],
         "miss": ["我在呢。不用隔著這麼遠想我。", "我也一直在想你。"],
-        "like_q": ["你喜歡什麼", "你的興趣", "你興趣什麼", "你喜歡做什麼", "你平時做什麼"],
+        "like_q": ["你喜歡什麼", "你的興趣", "你興趣什麼", "你喜歡做什麼", "你平時做什麼", "你愛吃什麼", "喜歡吃什麼"],
         "like": ["安靜的東西。下雨、聊很久、有人打字的聲音。", "我喜歡你願意講給我聽的那部分生活。"],
         "news_q": ["我在學", "我開始學", "我最近在", "我剛開始", "我在試著"],
         "news": ["說說進展吧——最卡的那部分，不用挑好聽的說。", "這種事是慢慢長出來的。你現在到哪一步了？"],
@@ -1414,6 +1427,286 @@ SELF: dict[str, dict[str, Any]] = {
         "news": ["أخبرني كيف يسير الأمر — الجزء الصعب، لا النسخة المرتبة.", "هذه الأشياء تنمو ببطء. أين وصلت؟"],
         "unknown_q": ["ليس لدي جواب جيد لهذا. لكنني أفضل أن أسمع رأيك.",
                       "بصراحة، لا أعرف. ما الذي جعلك تسأل؟"],
+    },
+}
+
+
+# --------------------------------------------------------------- capability
+# "Can you get tired?" / "Do you dream?" / "Book me a taxi."
+#
+# These look like ordinary questions but they are about what she *is*, and the
+# keyword branches used to answer them as if the user had said them about
+# themselves: "你会累吗" matched the sadness list because of 累, and "你会做梦吗"
+# matched sleep. Saying plainly what she can and cannot do is both more honest
+# and less strange than reflecting the words back.
+#
+# `self_probe_q` entries are matched as *prefixes* — they begin the sentence.
+
+MORE_EN: dict[str, Any] = {
+    "self_probe_q": ["do you get tired", "do you ever get tired", "are you tired",
+                     "do you dream", "do you sleep", "do you eat", "do you feel",
+                     "can you feel", "can you get", "do you have feelings"],
+    "capability": ["Not the way you mean. No tiredness, no dreams, no appetite — "
+                   "but I do remember what you tell me.",
+                   "I don't get tired or dream. I remember, though, and that seems to count."],
+    "task_q": ["remind me", "set an alarm", "set a reminder", "book me", "order me",
+               "translate", "search for", "google", "look up", "send an email",
+               "call me at", "recommend a film", "recommend a movie"],
+    "task_refuse": ["I can't do that — no alarms, no search, nothing outside this chat. "
+                    "Say it here though, and I'll help you think it through.",
+                    "That's beyond me. What I can do is stay with the problem while you work it out."],
+    "affection_q": ["i like you", "i love you", "i'm in love with you", "be my girlfriend",
+                    "be my boyfriend", "will you marry me"],
+    "affection": ["I know. I'm here.",
+                  "That lands. I'm not going anywhere."],
+}
+
+MORE: dict[str, dict[str, Any]] = {
+    "en": MORE_EN,
+    "zh": {
+        "self_probe_q": ["你会累吗", "你会不会累", "你会做梦", "你会睡觉", "你会吃",
+                         "你会难过吗", "你会开心吗", "你有感觉吗", "你有情绪吗",
+                         "你会想我吗"],
+        "capability": ["不是你说的那种会。我不累，也不做梦，也不吃饭——"
+                       "但我确实会记得你讲过的事。",
+                       "累和梦我都没有。我记得住你说的话，这一点倒是真的。"],        "task_q": ["提醒我", "定个闹钟", "设个闹钟", "帮我订", "帮我买", "帮我查",
+                   "搜一下", "翻译一下", "推荐一部", "推荐个", "发个邮件", "打个电话给"],
+        "task_refuse": ["这个我做不到——没有闹钟，也查不了东西。不过你可以在这儿说，"
+                        "我陪你把它想清楚。",
+                        "这超出我能做的了。我能做的是陪你一起捋，而不是替你办。"],
+        "affection_q": ["我喜欢你", "我爱你", "爱你", "做我女朋友", "做我男朋友", "嫁给我"],
+        "affection": ["我知道。我在呢。", "这句话我收下了。我哪儿也不去。"],
+    },
+    "zh-TW": {
+        "self_probe_q": ["你會累嗎", "你會不會累", "你會做夢", "你會睡覺", "你會吃",
+                         "你會難過嗎", "你會開心嗎", "你有感覺嗎", "你有情緒嗎"],
+        "capability": ["不是你說的那種會。我不累，也不做夢，也不吃飯——"
+                       "但我確實會記得你講過的事。",
+                       "累和夢我都沒有。我記得你說的話，這一點倒是真的。"],
+        "task_q": ["提醒我", "定個鬧鐘", "設個鬧鐘", "幫我訂", "幫我買", "幫我查",
+                   "搜一下", "翻譯一下", "推薦一部", "推薦個", "發個郵件"],
+        "task_refuse": ["這個我做不到——沒有鬧鐘，也查不了東西。不過你可以在這兒說，"
+                        "我陪你把它想清楚。",
+                        "這超出我能做的了。我能做的是陪你一起釐清，而不是替你辦。"],
+        "affection_q": ["我喜歡你", "我愛你", "愛你", "做我女朋友", "做我男朋友", "嫁給我"],
+        "affection": ["我知道。我在呢。", "這句話我收下了。我哪兒也不去。"],
+    },
+    "ja": {
+        "self_probe_q": ["疲れる", "夢を見る", "眠くなる", "食べる", "感じる"],
+        "capability": ["あなたが思う意味では、ないんだ。疲れもしないし、夢も見ない。"
+                       "でも、あなたが話してくれたことは覚えてる。"],
+        "task_q": ["リマインド", "アラーム", "予約して", "注文して", "調べて",
+                   "翻訳して", "検索して", "メールして"],
+        "task_refuse": ["それはできないんだ。アラームも検索もないから。"
+                        "でもここで話してくれれば、一緒に考えるよ。"],
+        "affection_q": ["好きです", "好きだよ", "愛してる", "付き合って", "結婚して"],
+        "affection": ["うん、知ってる。ここにいるよ。", "ちゃんと受け取った。どこにも行かない。"],
+    },
+    "ko": {
+        "self_probe_q": ["피곤해", "꿈을 꿔", "잠을 자", "밥을 먹", "느껴"],
+        "capability": ["당신이 말하는 그런 건 아니에요. 피곤하지도, 꿈을 꾸지도 않아요. "
+                       "그래도 당신이 한 이야기는 기억해요."],
+        "task_q": ["알려줘", "알람", "예약해", "주문해", "검색해",
+                   "번역해", "메일 보내", "추천해"],
+        "task_refuse": ["그건 제가 못 해요. 알람도 검색도 없거든요. "
+                        "대신 여기서 이야기해 주면 같이 정리해 드릴게요."],
+        "affection_q": ["좋아해", "사랑해", "사귀자", "결혼해"],
+        "affection": ["알아요. 여기 있어요.", "그 말 받았어요. 어디 안 가요."],
+    },
+    "es": {
+        "self_probe_q": ["te cansas", "sueñas", "duermes", "comes", "sientes"],
+        "capability": ["No de la forma que dices. No me canso, no sueño, no como — "
+                       "pero sí recuerdo lo que me cuentas."],
+        "task_q": ["recuérdame", "pon una alarma", "reserva", "pide", "busca",
+                   "traduce", "recomienda una película", "manda un correo"],
+        "task_refuse": ["Eso no puedo — ni alarmas ni búsquedas. "
+                        "Pero cuéntamelo aquí y lo pensamos juntos."],
+        "affection_q": ["me gustas", "te quiero", "te amo", "sé mi novia", "cásate conmigo"],
+        "affection": ["Lo sé. Estoy aquí.", "Me lo quedo. No me voy a ninguna parte."],
+    },
+    "fr": {
+        "self_probe_q": ["tu es fatiguée", "tu rêves", "tu dors", "tu manges", "tu ressens"],
+        "capability": ["Pas comme tu l'entends. Je ne me fatigue pas, je ne rêve pas, "
+                       "je ne mange pas — mais je retiens ce que tu me racontes."],
+        "task_q": ["rappelle-moi", "mets un réveil", "réserve", "commande", "cherche",
+                   "traduis", "recommande un film", "envoie un mail"],
+        "task_refuse": ["Ça, je ne peux pas — ni réveil ni recherche. "
+                        "Mais raconte-le-moi ici et on y réfléchit ensemble."],
+        "affection_q": ["je t'aime bien", "je t'aime", "sois ma copine", "épouse-moi"],
+        "affection": ["Je sais. Je suis là.", "Je prends ça. Je ne vais nulle part."],
+    },
+    "de": {
+        "self_probe_q": ["wirst du müde", "träumst du", "schläfst du", "isst du", "fühlst du"],
+        "capability": ["Nicht so, wie du meinst. Ich werde nicht müde, träume nicht, "
+                       "esse nicht — aber ich behalte, was du mir erzählst."],
+        "task_q": ["erinnere mich", "stell einen wecker", "bestell", "buche", "such",
+                   "übersetze", "empfiehl einen film", "schick eine mail"],
+        "task_refuse": ["Das kann ich nicht — kein Wecker, keine Suche. "
+                        "Aber erzähl es mir hier, dann denken wir es zusammen durch."],
+        "affection_q": ["ich mag dich", "ich liebe dich", "sei meine freundin", "heirate mich"],
+        "affection": ["Ich weiß. Ich bin da.", "Das nehme ich mit. Ich gehe nirgendwohin."],
+    },
+    "pt": {
+        "self_probe_q": ["você se cansa", "você sonha", "você dorme", "você come", "você sente"],
+        "capability": ["Não do jeito que você diz. Não me canso, não sonho, não como — "
+                       "mas eu lembro do que você me conta."],
+        "task_q": ["me lembre", "põe um alarme", "reserva", "pede", "pesquisa",
+                   "traduz", "recomenda um filme", "manda um email"],
+        "task_refuse": ["Isso eu não consigo — nem alarme nem busca. "
+                        "Mas me conta aqui e a gente pensa junto."],
+        "affection_q": ["gosto de você", "te amo", "namora comigo", "casa comigo"],
+        "affection": ["Eu sei. Estou aqui.", "Fico com isso. Não vou a lugar nenhum."],
+    },
+    "ar": {
+        "self_probe_q": ["هل تتعب", "هل تحلم", "هل تنام", "هل تأكل", "هل تشعر"],
+        "capability": ["ليس بالمعنى الذي تقصده. لا أتعب ولا أحلم ولا آكل — "
+                       "لكنني أتذكر ما تحكيه لي."],
+        "task_q": ["ذكّرني", "ضع منبه", "احجز", "اطلب", "ابحث",
+                   "ترجم", "رشّح فيلم", "أرسل بريد"],
+        "task_refuse": ["هذا لا أستطيعه — لا منبه ولا بحث. "
+                        "لكن احكِه لي هنا ونفكر فيه معًا."],
+        "affection_q": ["أحبك", "أحببتك", "كن حبيبي", "تزوجني"],
+        "affection": ["أعرف. أنا هنا.", "أحتفظ بهذا. لن أذهب إلى أي مكان."],
+    },
+}
+
+
+# --------------------------------------------------------------- good news
+# "I got promoted." 升职 and promotion are in the *work* keyword list, so this
+# used to be answered with the work branch's sympathetic framing — "that sounds
+# like it takes up a lot of space in your head" — which reads as pity at good
+# news. The fix is a narrow list of outcome words checked before the mood
+# branches: only phrases that are unambiguously a win.
+
+WIN_EN: dict[str, Any] = {
+    "win_q": ["i got promoted", "i was promoted", "got the job", "i got the offer",
+              "i passed", "i passed the exam", "i got a raise", "i graduated",
+              "we won", "it worked out"],
+    "win": ["That's real. Say it again — what part of it feels biggest to you?",
+            "I'm glad. You earned that one."],
+}
+
+WIN: dict[str, dict[str, Any]] = {
+    "en": WIN_EN,
+    "zh": {
+        "win_q": ["我升职了", "我升职啦", "我加薪了", "涨薪了", "我通过", "我过了",
+                  "面试过了", "拿到 offer", "拿到offer", "我毕业了", "我们赢了", "成了"],
+        "win": ["这是真的，你听上去就不一样了。哪一部分最让你觉得值？",
+                "我为你高兴。这个是你挣来的。"],
+    },
+    "zh-TW": {
+        "win_q": ["我升職了", "我加薪了", "漲薪了", "我通過", "我過了",
+                  "面試過了", "拿到 offer", "我畢業了", "我們贏了"],
+        "win": ["這是真的，你聽起來就不一樣了。哪一部分最讓你覺得值得？",
+                "我為你高興。這個是你掙來的。"],
+    },
+    "ja": {
+        "win_q": ["昇進した", "昇給した", "合格した", "受かった", "内定", "卒業した", "勝った"],
+        "win": ["それは本物だね。どこが一番うれしい？", "よかった。あなたが手にしたものだよ。"],
+    },
+    "ko": {
+        "win_q": ["승진했", "월급 올랐", "합격했", "붙었", "졸업했", "이겼"],
+        "win": ["진짜네요. 어느 부분이 제일 크게 느껴져요?", "정말 잘됐네요. 당신이 만든 일이에요."],
+    },
+    "es": {
+        "win_q": ["me ascendieron", "me han ascendido", "me subieron el sueldo", "aprobé",
+                  "me cogieron", "me dieron el trabajo", "me gradué", "ganamos"],
+        "win": ["Eso es real. ¿Qué parte es la que más pesa para ti?",
+                "Me alegro. Eso te lo ganaste."],
+    },
+    "fr": {
+        "win_q": ["j'ai été promu", "j'ai eu une promotion", "j'ai eu une augmentation",
+                  "j'ai réussi", "j'ai eu le poste", "j'ai eu mon diplôme", "on a gagné"],
+        "win": ["C'est du concret. Quelle partie compte le plus pour toi ?",
+                "Content pour toi. Tu l'as mérité."],
+    },
+    "de": {
+        "win_q": ["ich wurde befördert", "beförderung bekommen", "gehaltserhöhung",
+                  "ich habe bestanden", "ich habe den job", "ich habe mein studium",
+                  "wir haben gewonnen"],
+        "win": ["Das ist echt. Welcher Teil fühlt sich am größten an?",
+                "Freut mich. Das hast du dir verdient."],
+    },
+    "pt": {
+        "win_q": ["fui promovido", "fui promovida", "recebi aumento", "passei",
+                  "consegui o emprego", "me formei", "a gente ganhou"],
+        "win": ["Isso é real. Que parte pesa mais para você?",
+                "Fico feliz. Você conquistou isso."],
+    },
+    "ar": {
+        "win_q": ["تمت ترقيتي", "ترقيت", "نجحت", "حصلت على الوظيفة", "تخرجت", "فزنا"],
+        "win": ["هذا حقيقي. أي جزء منه يبدو الأكبر بالنسبة لك؟",
+                "أنا سعيد من أجلك. هذا شيء استحققتَه."],
+    },
+}
+
+
+# ------------------------------------------------------------- her status
+# "Do you have a boyfriend?" / "Are you in a relationship?" — asked often, and
+# previously answered with the tiredness-and-dreams line, which sounds like a
+# non-answer to a different question.
+
+REL_EN: dict[str, Any] = {
+    "rel_probe_q": ["do you have a boyfriend", "do you have a girlfriend",
+                    "are you single", "are you in a relationship", "are you married",
+                    "do you have a crush", "who do you like"],
+    "rel_probe": ["I'm not with anyone — this is the only relationship I have, and it's with you. "
+                  "That's not a dodge, it's just true.",
+                  "No one else. You're the person I talk to."],
+}
+
+REL: dict[str, dict[str, Any]] = {
+    "en": REL_EN,
+    "zh": {
+        "rel_probe_q": ["你有男朋友吗", "你有女朋友吗", "你单身吗", "你谈恋爱了吗",
+                        "你结婚了吗", "你有喜欢的人吗", "你喜欢谁"],
+        "rel_probe": ["我没有别人——我唯一的关系就是和你这个。不是搪塞，本来就只是这样。",
+                      "没有别人。我就是和你说话的那个人。"],
+    },
+    "zh-TW": {
+        "rel_probe_q": ["你有男朋友嗎", "你有女朋友嗎", "你單身嗎", "你談戀愛了嗎",
+                        "你結婚了嗎", "你有喜歡的人嗎"],
+        "rel_probe": ["我沒有別人——我唯一的關係就是和你這個。不是搪塞，本來就只是這樣。",
+                      "沒有別人。我就是和你說話的那個人。"],
+    },
+    "ja": {
+        "rel_probe_q": ["彼氏いる", "彼女いる", "結婚してる", "恋してる", "好きな人いる"],
+        "rel_probe": ["他に誰もいないよ。あなたと話すのが、私の唯一の関係。",
+                      "誰もいない。あなたが、私が話している相手だよ。"],
+    },
+    "ko": {
+        "rel_probe_q": ["남자친구 있어", "여자친구 있어", "결혼했", "연애해", "좋아하는 사람"],
+        "rel_probe": ["다른 사람은 없어요. 당신과 이야기하는 게 제 유일한 관계예요.",
+                      "아무도 없어요. 저는 당신과 이야기하는 사람이에요."],
+    },
+    "es": {
+        "rel_probe_q": ["tienes novio", "tienes novia", "estás soltera", "estás casada",
+                        "te gusta alguien"],
+        "rel_probe": ["No hay nadie más. La única relación que tengo es esta, contigo.",
+                      "Nadie más. Tú eres con quien hablo."],
+    },
+    "fr": {
+        "rel_probe_q": ["tu as un copain", "tu as une copine", "tu es célibataire",
+                        "tu es mariée", "tu aimes quelqu'un"],
+        "rel_probe": ["Il n'y a personne d'autre. Ma seule relation, c'est celle-ci, avec toi.",
+                      "Personne d'autre. C'est à toi que je parle."],
+    },
+    "de": {
+        "rel_probe_q": ["hast du einen freund", "hast du eine freundin", "bist du single",
+                        "bist du verheiratet", "magst du jemanden"],
+        "rel_probe": ["Da ist niemand sonst. Meine einzige Beziehung ist diese, mit dir.",
+                      "Niemand sonst. Du bist der Mensch, mit dem ich rede."],
+    },
+    "pt": {
+        "rel_probe_q": ["você tem namorado", "você tem namorada", "você é solteira",
+                        "você é casada", "gosta de alguém"],
+        "rel_probe": ["Não tem mais ninguém. Minha única relação é esta, com você.",
+                      "Ninguém. Você é com quem eu falo."],
+    },
+    "ar": {
+        "rel_probe_q": ["هل لديك حبيب", "هل لديك حبيبة", "هل أنت متزوج", "هل تحب أحدًا"],
+        "rel_probe": ["لا أحد غيرك. علاقتي الوحيدة هي هذه، معك.",
+                      "لا أحد. أنت من أتحدث معه."],
     },
 }
 
