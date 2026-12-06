@@ -1,0 +1,17 @@
+# Render.com 免费托管配置（零成本演示）
+# Render 检测到这个文件后，无需在网页上手动填任何命令
+services:
+  - type: web
+    name: withyou-demo
+    runtime: python
+    plan: free
+    # 指定 Python 3.12，与项目开发环境一致
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+    # 安装后端依赖
+    buildCommand: pip install -r backend/requirements.txt
+    # Render 会注入 $PORT 环境变量；必须监听 0.0.0.0 才能被外网访问
+    startCommand: uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT
+    # 健康检查：后端自带 /healthz，用它判断服务是否就绪
+    healthCheckPath: /healthz
