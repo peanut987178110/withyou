@@ -278,7 +278,7 @@ APK 里带着 Python 3.12（Chaquopy），启动时在**进程内**起 uvicorn�
 
 ```bash
 cd F:/withyou/backend && python -m pytest -q
-# 199 passed
+# 200 passed
 ```
 
 `tests/test_voice.py` 覆盖 T1/T2/T3/T4 的全部规则条目（R-4.1 ~ R-4.8），
